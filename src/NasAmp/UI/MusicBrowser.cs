@@ -15,6 +15,8 @@ public sealed class MusicBrowser(
     AppSettingsStore settingsStore)
 {
     private const int MaxPlaybackAttempts = 3;
+    private const int BackMenuResult = -1;
+    private const int QuitMenuResult = -2;
     private AppSettings settings = new();
     private PlaybackSession? playbackSession;
     private Task? playbackTask;
@@ -52,6 +54,9 @@ public sealed class MusicBrowser(
             }
 
             var server = await SelectServerAsync(servers, savedServer);
+            if (server is null)
+                return;
+
             await serverStore.SaveAsync(server);
             if (settings.AutoResume && settings.LastTrack is not null && savedServer is not null)
                 await ResumeLastTrackAsync(server);
@@ -85,7 +90,7 @@ public sealed class MusicBrowser(
         await StartPlaybackAsync([track], 0, position);
     }
 
-    private async Task<MediaServer> SelectServerAsync(
+    private async Task<MediaServer?> SelectServerAsync(
         IReadOnlyList<MediaServer> servers,
         MediaServer? savedServer)
     {
@@ -94,23 +99,28 @@ public sealed class MusicBrowser(
             return currentServer ?? savedServer;
 
         var options = await GetServerOptionsAsync(servers);
-        if (currentServer is not null
-            && AnsiConsole.Confirm(
-                $"Use saved MediaServer [bold]{Markup.Escape(currentServer.Name)}[/] ({Markup.Escape(currentServer.DescriptionUrl.Host)})? [grey](Q/Esc: quit)[/]",
-                true))
+        if (currentServer is not null)
         {
-            return currentServer;
+            var savedOption = options.FirstOrDefault(option => option.Server == currentServer);
+            var choice = await PromptMenuAsync(
+                "Select Media Server",
+                [
+                    $"Use saved server: {FormatServerOption(savedOption ?? new ServerOption(currentServer, null))}",
+                    "Select a different server",
+                    "Quit"
+                ],
+                value => value);
+            if (choice is BackMenuResult or QuitMenuResult or 2)
+                return null;
+            if (choice == 0)
+                return currentServer;
         }
 
         if (options.Count == 1)
             return options[0].Server;
 
-        return AnsiConsole.Prompt(
-            new SelectionPrompt<ServerOption>()
-                .Title("Select Media Server: [grey](Q/Esc: quit)[/]")
-                .UseConverter(FormatServerOption)
-                .AddChoices(options))
-            .Server;
+        var selected = await PromptMenuAsync("Select Media Server", options, FormatServerOption);
+        return selected >= 0 ? options[selected].Server : null;
     }
 
     private async Task<IReadOnlyList<ServerOption>> GetServerOptionsAsync(
@@ -137,7 +147,251 @@ public sealed class MusicBrowser(
     private static string FormatServerOption(ServerOption option)
     {
         var count = option.ItemCount is { } value ? $"{value} items" : "item count unavailable";
-        return Markup.Escape($"{option.Server.Name} ({option.Server.DescriptionUrl.Host}) - {count}");
+        return $"{option.Server.Name} ({option.Server.DescriptionUrl.Host}) - {count}";
+    }
+
+    private async Task<int> PromptMenuAsync<T>(
+        string title,
+        IReadOnlyList<T> choices,
+        Func<T, string> formatter)
+    {
+        if (choices.Count == 0)
+            return QuitMenuResult;
+
+        var selected = 0;
+        var layout = RenderMenu(title, choices, formatter, selected);
+        var lastStatusUpdate = DateTime.UtcNow;
+        while (true)
+        {
+            if (IsPlaybackActive() && DateTime.UtcNow - lastStatusUpdate >= TimeSpan.FromSeconds(1))
+            {
+                UpdatePlaybackStatus(layout);
+                lastStatusUpdate = DateTime.UtcNow;
+            }
+
+            if (!Console.KeyAvailable)
+            {
+                await Task.Delay(IsPlaybackActive() ? 100 : 250);
+                continue;
+            }
+
+            var key = Console.ReadKey(intercept: true).Key;
+            switch (key)
+            {
+                case ConsoleKey.UpArrow:
+                case ConsoleKey.K:
+                    selected = (selected - 1 + choices.Count) % choices.Count;
+                    layout = RenderMenu(title, choices, formatter, selected);
+                    break;
+                case ConsoleKey.DownArrow:
+                case ConsoleKey.J:
+                    selected = (selected + 1) % choices.Count;
+                    layout = RenderMenu(title, choices, formatter, selected);
+                    break;
+                case ConsoleKey.Enter:
+                    return selected;
+                case ConsoleKey.Backspace:
+                    return BackMenuResult;
+                case ConsoleKey.Escape:
+                case ConsoleKey.Q:
+                    return QuitMenuResult;
+                case ConsoleKey.H:
+                    ShowHelp();
+                    layout = RenderMenu(title, choices, formatter, selected);
+                    break;
+                default:
+                    await HandlePlaybackKeyAsync(key);
+                    UpdatePlaybackStatus(layout);
+                    break;
+            }
+        }
+    }
+
+    private MenuLayout RenderMenu<T>(
+        string title,
+        IReadOnlyList<T> choices,
+        Func<T, string> formatter,
+        int selected)
+    {
+        AnsiConsole.Clear();
+        AnsiConsole.MarkupLine($"[bold]{Markup.Escape(title)}[/]");
+        var pageSize = GetMenuPageSize();
+        var pageStart = selected / pageSize * pageSize;
+        var pageEnd = Math.Min(pageStart + pageSize, choices.Count);
+
+        for (var index = pageStart; index < pageEnd; index++)
+        {
+            var label = Markup.Escape(formatter(choices[index]));
+            if (index == selected)
+                AnsiConsole.MarkupLine($"[aqua]> {label}[/]");
+            else
+                AnsiConsole.MarkupLine($"  {label}");
+        }
+
+        var trackRow = Console.CursorTop;
+        var trackLine = GetPlaybackTrackLine();
+        AnsiConsole.MarkupLine($"[grey]{Markup.Escape(trackLine)}[/]");
+        var footerRow = Console.CursorTop;
+        AnsiConsole.MarkupLine($"[grey]{Markup.Escape(GetPlaybackFooterLine(pageStart / pageSize + 1, (choices.Count + pageSize - 1) / pageSize))}[/]");
+        return new MenuLayout(trackRow, footerRow, trackLine);
+    }
+
+    private void UpdatePlaybackStatus(MenuLayout layout)
+    {
+        var cursorRow = Console.CursorTop;
+        var trackLine = GetPlaybackTrackLine();
+        if (!string.Equals(trackLine, layout.TrackLine, StringComparison.Ordinal))
+        {
+            WritePlainLine(layout.TrackRow, trackLine);
+            layout.TrackLine = trackLine;
+        }
+
+        WritePlainLine(layout.FooterRow, GetPlaybackFooterLine());
+        Console.SetCursorPosition(0, Math.Min(cursorRow, Console.BufferHeight - 1));
+    }
+
+    private void WritePlainLine(int row, string value)
+    {
+        if (row < 0 || row >= Console.BufferHeight)
+            return;
+
+        var width = Math.Max(1, Console.WindowWidth - 1);
+        var text = value.Length > width ? value[..width] : value.PadRight(width);
+        Console.SetCursorPosition(0, row);
+        Console.Write(text);
+    }
+
+    private bool IsPlaybackActive() =>
+        playbackSession is not null && playbackTask?.IsCompleted == false;
+
+    private static int GetMenuPageSize() =>
+        Math.Max(1, Math.Min(15, Console.WindowHeight - 8));
+
+    private string GetPlaybackTrackLine()
+    {
+        if (!IsPlaybackActive() || playbackSession is null)
+            return string.Empty;
+
+        var track = playbackSession.Queue[playbackSession.CurrentIndex];
+        return $"Playing: {FormatTrack(track)}";
+    }
+
+    private string GetPlaybackFooterLine(int? page = null, int? pageCount = null)
+    {
+        var duration = player.TotalTime is { } total ? FormatTime(total) : "live";
+        var status = player.State == AudioPlaybackState.Paused ? "Paused" : "Playing";
+        var volume = settings.Muted ? "muted" : $"{player.Volume:P0}";
+        var playback = IsPlaybackActive()
+            ? $"{status}  {FormatTime(player.CurrentTime)} / {duration}  Volume: {volume}"
+            : $"Volume: {volume}";
+        var paging = page is { } current && pageCount is > 1
+            ? $"   Page {current}/{pageCount}"
+            : string.Empty;
+        return $"{playback}{paging}   j/k or arrows: move   Enter: select   Backspace: back   h: help   q/Esc: quit";
+    }
+
+    private sealed class MenuLayout(int trackRow, int footerRow, string trackLine)
+    {
+        public int TrackRow { get; } = trackRow;
+        public int FooterRow { get; } = footerRow;
+        public string TrackLine { get; set; } = trackLine;
+    }
+
+    private void ShowHelp()
+    {
+        AnsiConsole.Clear();
+        AnsiConsole.MarkupLine("[bold]NasAmp help[/]");
+        AnsiConsole.MarkupLine("[grey]j/k or Up/Down[/]  Move through a menu");
+        AnsiConsole.MarkupLine("[grey]Enter[/]            Select the highlighted item");
+        AnsiConsole.MarkupLine("[grey]Backspace[/]        Go back");
+        AnsiConsole.MarkupLine("[grey]h[/]                Show this help");
+        AnsiConsole.MarkupLine("[grey]q or Esc[/]         Quit the application");
+        AnsiConsole.MarkupLine($"[grey]{FormatKey(settings.Shortcuts.PauseResume)}[/]            Pause or resume playback");
+        AnsiConsole.MarkupLine($"[grey]{FormatKey(settings.Shortcuts.Previous)}[/]                Previous track");
+        AnsiConsole.MarkupLine($"[grey]{FormatKey(settings.Shortcuts.Next)}[/]                Next track");
+        AnsiConsole.MarkupLine($"[grey]{FormatKey(settings.Shortcuts.Stop)}[/]                Stop playback");
+        AnsiConsole.MarkupLine($"[grey]{FormatKey(settings.Shortcuts.SeekBackward)}/{FormatKey(settings.Shortcuts.SeekForward)}[/]  Seek backward/forward 10 seconds");
+        AnsiConsole.MarkupLine($"[grey]{FormatKey(settings.Shortcuts.VolumeDown)}/{FormatKey(settings.Shortcuts.VolumeUp)}[/]          Lower/raise volume");
+        AnsiConsole.MarkupLine($"[grey]{FormatKey(settings.Shortcuts.Mute)}[/]                Mute or unmute");
+        AnsiConsole.MarkupLine("[grey]Press any key to return.[/]");
+        Console.ReadKey(intercept: true);
+    }
+
+    private static string FormatKey(ConsoleKey key) => key switch
+    {
+        ConsoleKey.OemMinus => "-",
+        ConsoleKey.OemPlus => "=",
+        ConsoleKey.Spacebar => "Space",
+        ConsoleKey.LeftArrow => "Left",
+        ConsoleKey.RightArrow => "Right",
+        ConsoleKey.UpArrow => "Up",
+        ConsoleKey.DownArrow => "Down",
+        _ => key.ToString()
+    };
+
+    private async Task<bool> HandlePlaybackKeyAsync(ConsoleKey key)
+    {
+        if (playbackSession is null || playbackTask?.IsCompleted != false)
+            return false;
+
+        var shortcuts = settings.Shortcuts;
+        if (key == shortcuts.PauseResume)
+        {
+            TogglePause();
+            return true;
+        }
+
+        if (key == shortcuts.Next)
+        {
+            RequestPlaybackAction(PlaybackAction.Next);
+            return true;
+        }
+
+        if (key == shortcuts.Previous)
+        {
+            RequestPlaybackAction(PlaybackAction.Previous);
+            return true;
+        }
+
+        if (key == shortcuts.Stop)
+        {
+            RequestPlaybackAction(PlaybackAction.Stop);
+            return true;
+        }
+
+        if (key == shortcuts.SeekBackward)
+        {
+            player.Seek(player.CurrentTime - TimeSpan.FromSeconds(10));
+            return true;
+        }
+
+        if (key == shortcuts.SeekForward)
+        {
+            player.Seek(player.CurrentTime + TimeSpan.FromSeconds(10));
+            return true;
+        }
+
+        if (key == shortcuts.VolumeDown)
+        {
+            await AdjustVolumeAsync(-0.05f);
+            return true;
+        }
+
+        if (key == shortcuts.VolumeUp)
+        {
+            await AdjustVolumeAsync(0.05f);
+            return true;
+        }
+
+        if (key == shortcuts.Mute)
+        {
+            settings.Muted = !settings.Muted;
+            ApplyVolume();
+            await settingsStore.SaveAsync(settings);
+            return true;
+        }
+
+        return false;
     }
 
     private static MediaServer? FindMatchingServer(
@@ -182,7 +436,10 @@ public sealed class MusicBrowser(
                 .ToList();
 
             if (audioTracks.Count > 0)
+            {
                 choices.Insert(0, new Choice($"Play all tracks ({audioTracks.Count})", null, ChoiceAction.PlayAll));
+                choices.Insert(1, new Choice($"Shuffle all tracks ({audioTracks.Count})", null, ChoiceAction.PlayAllShuffled));
+            }
 
             if (path.Count == 1)
             {
@@ -190,29 +447,30 @@ public sealed class MusicBrowser(
                 choices.Add(new Choice("Settings", null, ChoiceAction.Settings));
             }
 
-            AddPlaybackChoices(choices);
-            choices.Add(new Choice(path.Count == 1 ? "Exit" : "Back", null, ChoiceAction.Back));
             choices.Add(new Choice("Quit", null, ChoiceAction.Quit));
-            var selected = AnsiConsole.Prompt(new SelectionPrompt<Choice>()
-                .Title($"{Markup.Escape(current.Title)} [grey](Q/Esc: quit)[/]")
-                .PageSize(15)
-                .UseConverter(choice => choice.Action switch
-                {
-                    ChoiceAction.PlayAll => Markup.Escape(choice.Label),
-                    ChoiceAction.Search or ChoiceAction.Settings or ChoiceAction.NowPlaying
-                        or ChoiceAction.PauseResume or ChoiceAction.Next or ChoiceAction.Previous
-                        or ChoiceAction.StopPlayback or ChoiceAction.SeekBackward or ChoiceAction.SeekForward
-                        or ChoiceAction.VolumeUp or ChoiceAction.VolumeDown or ChoiceAction.Mute
-                        or ChoiceAction.Back or ChoiceAction.Quit =>
-                        Markup.Escape(choice.Label),
-                    _ => Markup.Escape(choice.Entry is MediaContainer ? $"[+] {choice.Label}" : FormatTrack(choice.Entry))
-                })
-                .AddChoices(choices));
+            var selectedIndex = await PromptMenuAsync(
+                current.Title,
+                choices,
+                FormatChoice);
+            if (selectedIndex == QuitMenuResult)
+                return;
+            if (selectedIndex == BackMenuResult)
+            {
+                path.Pop();
+                continue;
+            }
+            var selectedValue = selectedIndex;
+            var selected = choices[selectedValue];
 
             switch (selected.Action)
             {
                 case ChoiceAction.PlayAll:
                     await StartPlaybackAsync(audioTracks, 0);
+                    break;
+                case ChoiceAction.PlayAllShuffled:
+                    var shuffledTracks = audioTracks.ToList();
+                    Shuffle(shuffledTracks);
+                    await StartPlaybackAsync(shuffledTracks, 0);
                     break;
                 case ChoiceAction.Search:
                     if (await SearchAsync(server))
@@ -228,41 +486,6 @@ public sealed class MusicBrowser(
                 case ChoiceAction.Entry when selected.Entry is AudioTrack track:
                     var index = audioTracks.FindIndex(item => item == track);
                     await StartPlaybackAsync(audioTracks, index);
-                    break;
-                case ChoiceAction.NowPlaying:
-                    ShowNowPlaying();
-                    break;
-                case ChoiceAction.PauseResume:
-                    TogglePause();
-                    break;
-                case ChoiceAction.Next:
-                    RequestPlaybackAction(PlaybackAction.Next);
-                    break;
-                case ChoiceAction.Previous:
-                    RequestPlaybackAction(PlaybackAction.Previous);
-                    break;
-                case ChoiceAction.StopPlayback:
-                    RequestPlaybackAction(PlaybackAction.Stop);
-                    break;
-                case ChoiceAction.SeekBackward:
-                    player.Seek(player.CurrentTime - TimeSpan.FromSeconds(10));
-                    break;
-                case ChoiceAction.SeekForward:
-                    player.Seek(player.CurrentTime + TimeSpan.FromSeconds(10));
-                    break;
-                case ChoiceAction.VolumeUp:
-                    await AdjustVolumeAsync(0.05f);
-                    break;
-                case ChoiceAction.VolumeDown:
-                    await AdjustVolumeAsync(-0.05f);
-                    break;
-                case ChoiceAction.Mute:
-                    settings.Muted = !settings.Muted;
-                    ApplyVolume();
-                    await settingsStore.SaveAsync(settings);
-                    break;
-                case ChoiceAction.Back:
-                    path.Pop();
                     break;
                 case ChoiceAction.Quit:
                     return;
@@ -302,11 +525,13 @@ public sealed class MusicBrowser(
             .Select(track => new Choice(FormatTrack(track), track))
             .Append(new Choice("Quit", null, ChoiceAction.Quit))
             .ToList();
-        var selected = AnsiConsole.Prompt(new SelectionPrompt<Choice>()
-            .Title($"Matches for [bold]{Markup.Escape(term)}[/] [grey](Q/Esc: quit)[/]:")
-            .PageSize(15)
-            .UseConverter(choice => Markup.Escape(choice.Label))
-            .AddChoices(choices));
+        var selectedIndex = await PromptMenuAsync($"Matches for {term}", choices, FormatChoice);
+        if (selectedIndex == QuitMenuResult)
+            return true;
+        if (selectedIndex == BackMenuResult)
+            return false;
+        var selectedValue = selectedIndex;
+        var selected = choices[selectedValue];
         if (selected.Action == ChoiceAction.Quit)
             return true;
 
@@ -404,16 +629,20 @@ public sealed class MusicBrowser(
 
     private async Task<bool> ShowSettingsAsync()
     {
-        var selected = AnsiConsole.Prompt(new SelectionPrompt<string>()
-            .Title("Settings [grey](Q/Esc: quit)[/]")
-            .AddChoices(
-                $"Auto-resume playback: {(settings.AutoResume ? "On" : "Off")}",
-                "Configure keyboard shortcuts",
-                "Back",
-                "Quit"));
-
-        if (selected is "Back")
+        var choices = new[]
+        {
+            $"Auto-resume playback: {(settings.AutoResume ? "On" : "Off")}",
+            "Configure keyboard shortcuts",
+            "Quit"
+        };
+        var selectedIndex = await PromptMenuAsync("Settings", choices, value => value);
+        if (selectedIndex == QuitMenuResult)
+            return true;
+        if (selectedIndex == BackMenuResult)
             return false;
+        var selectedValue = selectedIndex;
+        var selected = choices[selectedValue];
+
         if (selected is "Quit")
             return true;
 
@@ -432,7 +661,18 @@ public sealed class MusicBrowser(
     private async Task ConfigureShortcutsAsync()
     {
         AnsiConsole.MarkupLine("[grey]Press one key for each action. Each key must be unique.[/]");
-        var used = new HashSet<ConsoleKey>();
+        var used = new HashSet<ConsoleKey>
+        {
+            ConsoleKey.Enter,
+            ConsoleKey.Backspace,
+            ConsoleKey.Escape,
+            ConsoleKey.H,
+            ConsoleKey.J,
+            ConsoleKey.K,
+            ConsoleKey.Q,
+            ConsoleKey.UpArrow,
+            ConsoleKey.DownArrow
+        };
         settings.Shortcuts.PauseResume = ReadShortcut("Pause/resume", used);
         settings.Shortcuts.SeekBackward = ReadShortcut("Seek backward", used);
         settings.Shortcuts.SeekForward = ReadShortcut("Seek forward", used);
@@ -633,44 +873,12 @@ public sealed class MusicBrowser(
             player.Pause();
     }
 
-    private void AddPlaybackChoices(List<Choice> choices)
-    {
-        if (playbackSession is null || playbackTask?.IsCompleted != false)
-            return;
-
-        choices.Insert(0, new Choice("Now playing", null, ChoiceAction.NowPlaying));
-        choices.Insert(1, new Choice(
-            player.State == AudioPlaybackState.Paused ? "Resume" : "Pause",
-            null,
-            ChoiceAction.PauseResume));
-        choices.Insert(2, new Choice("Next track", null, ChoiceAction.Next));
-        choices.Insert(3, new Choice("Previous track", null, ChoiceAction.Previous));
-        choices.Insert(4, new Choice("Stop playback", null, ChoiceAction.StopPlayback));
-        choices.Insert(5, new Choice("Seek back 10 seconds", null, ChoiceAction.SeekBackward));
-        choices.Insert(6, new Choice("Seek forward 10 seconds", null, ChoiceAction.SeekForward));
-        choices.Insert(7, new Choice("Volume up", null, ChoiceAction.VolumeUp));
-        choices.Insert(8, new Choice("Volume down", null, ChoiceAction.VolumeDown));
-        choices.Insert(9, new Choice(settings.Muted ? "Unmute" : "Mute", null, ChoiceAction.Mute));
-    }
-
     private async Task AdjustVolumeAsync(float delta)
     {
         settings.Muted = false;
         settings.Volume = Math.Clamp(settings.Volume + delta, 0f, 1f);
         ApplyVolume();
         await settingsStore.SaveAsync(settings);
-    }
-
-    private void ShowNowPlaying()
-    {
-        if (playbackSession is null)
-            return;
-
-        var track = playbackSession.Queue[playbackSession.CurrentIndex];
-        AnsiConsole.Write(CreatePlaybackDisplay(
-            track,
-            playbackSession.CurrentIndex,
-            playbackSession.Queue.Count));
     }
 
     private void ApplyVolume() =>
@@ -682,29 +890,6 @@ public sealed class MusicBrowser(
         settings.LastPositionSeconds = Math.Max(0, player.CurrentTime.TotalSeconds);
     }
 
-    private Table CreatePlaybackDisplay(AudioTrack track, int queueIndex, int queueCount)
-    {
-        var metadata = string.Join(" - ", new[] { track.Artist, track.Album }.Where(value => !string.IsNullOrWhiteSpace(value)));
-        var elapsed = FormatTime(player.CurrentTime);
-        var duration = player.TotalTime is { } total ? FormatTime(total) : "live";
-        var status = player.State switch
-        {
-            AudioPlaybackState.Paused => "Paused",
-            AudioPlaybackState.Playing => "Playing",
-            _ => "Stopped"
-        };
-        var volume = settings.Muted ? "muted" : $"{player.Volume:P0}";
-        var queue = queueCount > 1 ? $"  Track {queueIndex + 1}/{queueCount}" : string.Empty;
-
-        return new Table()
-            .NoBorder()
-            .AddColumn("")
-            .AddRow($"[bold]{Markup.Escape(track.Title)}[/]")
-            .AddRow(Markup.Escape(metadata))
-            .AddRow($"{status}  {elapsed} / {duration}  Volume: {volume}{queue}")
-            .AddRow("[grey]Space: pause/resume   Left/Right: seek 10s   Up/Down: volume   M: mute   N/P: next/previous   Q/Esc: stop[/]");
-    }
-
     private static string FormatTrack(MediaEntry? entry)
     {
         if (entry is not AudioTrack track)
@@ -712,6 +897,20 @@ public sealed class MusicBrowser(
 
         var metadata = string.Join(" - ", new[] { track.Artist, track.Album }.Where(value => !string.IsNullOrWhiteSpace(value)));
         return string.IsNullOrEmpty(metadata) ? track.Title : $"{track.Title} - {metadata}";
+    }
+
+    private static string FormatChoice(Choice choice) =>
+        choice.Entry is MediaContainer
+            ? $"+ {choice.Label}"
+            : choice.Label;
+
+    private static void Shuffle<T>(IList<T> items)
+    {
+        for (var index = items.Count - 1; index > 0; index--)
+        {
+            var other = Random.Shared.Next(index + 1);
+            (items[index], items[other]) = (items[other], items[index]);
+        }
     }
 
     private static string FormatTime(TimeSpan time) =>
@@ -723,19 +922,9 @@ public sealed class MusicBrowser(
     {
         Entry,
         PlayAll,
+        PlayAllShuffled,
         Search,
         Settings,
-        NowPlaying,
-        PauseResume,
-        Next,
-        Previous,
-        StopPlayback,
-        SeekBackward,
-        SeekForward,
-        VolumeUp,
-        VolumeDown,
-        Mute,
-        Back,
         Quit
     }
 

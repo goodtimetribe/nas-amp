@@ -72,6 +72,15 @@ dotnet test NasAmp.sln --filter "FullyQualifiedName~Namespace.TypeName.TestName"
   use `Completion` to distinguish natural playback completion from a user stop.
   Background playback exposes `CurrentTime`, `TotalTime`, `State`, and `Volume`
   through the browser's Now playing controls.
+- `MusicBrowser` uses a raw-console vi-style menu rather than
+  `SelectionPrompt`: `j`/`k` and arrows navigate, Enter selects, Backspace goes
+  back, `h` opens help, and `q`/Esc quits. Playback shortcuts are handled while
+  menus are active; Up/Down remain reserved for menu navigation, so volume
+  defaults to `-`/`=`.
+- Menus page their choices according to the terminal height. Keep the playing
+  track on the line above the footer and keep time, position, and volume at the
+  start of the dynamic footer; update those rows in place rather than clearing
+  and redrawing the whole menu for playback-only changes.
 - `MusicBrowser` builds a queue from sibling audio tracks, searches recursively
   from the server root when server-side UPnP Search is unavailable, retries
   interrupted playback up to three times, and
