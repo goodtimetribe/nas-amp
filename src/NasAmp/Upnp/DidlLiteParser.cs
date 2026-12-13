@@ -26,6 +26,13 @@ public static class DidlLiteParser
             else if (element.Name == didl + "item"
                 && ((string?)element.Element(upnp + "class"))?.StartsWith("object.item.audioItem", StringComparison.OrdinalIgnoreCase) == true)
             {
+                var artist = (string?)element.Element(dc + "creator");
+                var album = (string?)element.Element(upnp + "album");
+                var albumArtText = (string?)element.Element(upnp + "albumArtURI");
+                var albumArtUrl = Uri.TryCreate(baseUri, albumArtText?.Trim(), out var parsedAlbumArt)
+                    && (parsedAlbumArt.Scheme == Uri.UriSchemeHttp || parsedAlbumArt.Scheme == Uri.UriSchemeHttps)
+                    ? parsedAlbumArt
+                    : null;
                 foreach (var resource in element.Elements(didl + "res"))
                 {
                     var protocol = ((string?)resource.Attribute("protocolInfo"))?.Split(':');
@@ -35,7 +42,7 @@ public static class DidlLiteParser
                     if (Uri.TryCreate(baseUri, resource.Value.Trim(), out var url)
                         && (url.Scheme == Uri.UriSchemeHttp || url.Scheme == Uri.UriSchemeHttps))
                     {
-                        entries.Add(new AudioTrack(id, title, url));
+                        entries.Add(new AudioTrack(id, title, url, artist, album, albumArtUrl));
                         break;
                     }
                 }
