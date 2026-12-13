@@ -34,6 +34,7 @@ Run commands from the repository root in PowerShell:
 dotnet restore NasAmp.sln
 dotnet build NasAmp.sln
 dotnet run --project src/NasAmp
+dotnet publish src/NasAmp/NasAmp.csproj -c Release -r win-x64 --self-contained false -p:EnableSourceLink=false
 ```
 
 The application requires Windows, an interactive console, an audio output
@@ -77,13 +78,17 @@ dotnet test NasAmp.sln --filter "FullyQualifiedName~Namespace.TypeName.TestName"
   back, `h` opens help, and `q`/Esc quits. Playback shortcuts are handled while
   menus are active; Up/Down remain reserved for menu navigation, so volume
   defaults to `-`/`=`.
+- Default playback keys are Space pause/resume, Left/Right seek, `-`/`=`
+  volume, M mute, N/P next/previous, and X stop. The settings file is
+  `%LOCALAPPDATA%\NasAmp\settings.json`; preserve JSON enum names and reserve
+  j/k, arrows, Enter, Backspace, h, q, and Esc for menu behavior.
 - Menus page their choices according to the terminal height. Keep the playing
   track on the line above the footer and keep time, position, and volume at the
   start of the dynamic footer; update those rows in place rather than clearing
   and redrawing the whole menu for playback-only changes.
 - `MusicBrowser` builds a queue from sibling audio tracks, searches recursively
-  from the server root when server-side UPnP Search is unavailable, retries
-  interrupted playback up to three times, and
+  from the server root when server-side UPnP Search is unavailable, supports
+  ordered and shuffled queues, retries interrupted playback up to three times, and
   stores volume, mute, optional auto-resume state, and configurable keyboard
   shortcuts in `AppSettingsStore`. Auto-resume must use the persisted
   `SelectedServerStore` server rather than a newly selected server, and playback

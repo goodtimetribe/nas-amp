@@ -14,21 +14,24 @@ to the Windows audio system. It does not launch an external player.
 
 ```powershell
 dotnet restore NasAmp.sln
+dotnet build NasAmp.sln
 dotnet run --project src/NasAmp
 ```
 
-Use the arrow keys and Enter to select a server and navigate its containers.
-Select an audio track to start background playback; you can continue browsing
-while it plays. The vi-style menu uses j/k or the arrow keys to navigate,
-Enter to select, and Backspace to go back. Playback shortcuts include
-pause/resume, seek, volume, mute, next/previous, and stop; press h for help.
-The footer shows the active menu controls, and all playback shortcuts are
-configurable in the settings JSON. Long folders are paged to fit the terminal;
-j/k and the arrow keys continue across page boundaries.
+Use j/k or the arrow keys and Enter to select a server and navigate its
+containers. Select an audio track to start background playback; you can
+continue browsing while it plays. Backspace goes back, h shows help, and q or
+Esc quits. Playback defaults are Space to pause/resume, Left/Right to seek,
+-/= to adjust volume, M to mute, N/P for next/previous, and X to stop.
+Shortcuts are configurable in `%LOCALAPPDATA%\NasAmp\settings.json`.
+
+The footer shows the active controls and playback position. Long folders are
+paged to fit the terminal; j/k and the arrow keys continue across page
+boundaries.
 Folders containing tracks offer both ordered and shuffled playback.
-The available folders depend on the server. Select Back to go up, or Exit at
-the root to quit. The root menu also supports library search and settings;
-auto-resume and keyboard shortcuts can be configured there.
+The available folders depend on the server. The root menu also supports
+library search and settings; auto-resume and keyboard shortcuts can be
+configured there.
 The server picker shows the number of root items discovered for each server.
 When auto-resume is enabled, NasAmp uses the last selected server and resumes
 the last saved track position before opening the browser.
@@ -38,8 +41,9 @@ the last saved track position before opening the browser.
 Version 0.1 uses SSDP discovery, UPnP ContentDirectory Browse, DIDL-Lite, and
 HTTP audio resources. Browsing is paged. Windows Media Foundation determines
 which streamed formats are playable, so not every server resource or codec
-will work. The app does not yet support playlists. Discovery is IPv4 only;
-servers on other subnets may not be found.
+will work. Search uses the server's UPnP Search action when available and
+falls back to recursive browsing. The app does not yet support playlists.
+Discovery is IPv4 only; servers on other subnets may not be found.
 
 The solution contains one console project, with separate `Discovery`, `Upnp`,
 `Media`, `Playback`, and `UI` folders. It uses Spectre.Console for the UI,
