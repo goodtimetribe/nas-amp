@@ -30,6 +30,12 @@ public sealed class AppSettingsStore
         var settings = await JsonSerializer.DeserializeAsync<AppSettings>(stream, JsonOptions, cancellationToken)
             ?? new AppSettings();
         settings.Shortcuts ??= new KeyboardShortcuts();
+        if (settings.Shortcuts.Stop == ConsoleKey.Q)
+            settings.Shortcuts.Stop = ConsoleKey.X;
+        if (settings.Shortcuts.VolumeUp == ConsoleKey.UpArrow)
+            settings.Shortcuts.VolumeUp = ConsoleKey.OemPlus;
+        if (settings.Shortcuts.VolumeDown == ConsoleKey.DownArrow)
+            settings.Shortcuts.VolumeDown = ConsoleKey.OemMinus;
         return settings;
     }
 

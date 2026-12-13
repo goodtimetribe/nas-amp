@@ -19,9 +19,13 @@ dotnet run --project src/NasAmp
 
 Use the arrow keys and Enter to select a server and navigate its containers.
 Select an audio track to start background playback; you can continue browsing
-while it plays. The Now playing menu provides pause/resume, seek, volume, mute,
-next/previous, and stop controls. It shows the current position, duration when
-available, track metadata, and queue position.
+while it plays. The vi-style menu uses j/k or the arrow keys to navigate,
+Enter to select, and Backspace to go back. Playback shortcuts include
+pause/resume, seek, volume, mute, next/previous, and stop; press h for help.
+The footer shows the active menu controls, and all playback shortcuts are
+configurable in the settings JSON. Long folders are paged to fit the terminal;
+j/k and the arrow keys continue across page boundaries.
+Folders containing tracks offer both ordered and shuffled playback.
 The available folders depend on the server. Select Back to go up, or Exit at
 the root to quit. The root menu also supports library search and settings;
 auto-resume and keyboard shortcuts can be configured there.
