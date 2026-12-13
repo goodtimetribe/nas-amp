@@ -18,6 +18,7 @@ public sealed class MusicBrowser(
     private const int BackMenuResult = -1;
     private const int QuitMenuResult = -2;
     private AppSettings settings = new();
+    private readonly PlaybackQueue playbackQueue = new();
     private PlaybackSession? playbackSession;
     private Task? playbackTask;
 
@@ -269,11 +270,10 @@ public sealed class MusicBrowser(
 
     private string GetPlaybackTrackLine()
     {
-        if (!IsPlaybackActive() || playbackSession is null)
+        if (!IsPlaybackActive() || playbackQueue.Current is null)
             return string.Empty;
 
-        var track = playbackSession.Queue[playbackSession.CurrentIndex];
-        return $"Playing: {FormatTrack(track)}";
+        return $"Playing: {FormatTrack(playbackQueue.Current)}";
     }
 
     private string GetPlaybackFooterLine(int? page = null, int? pageCount = null)
@@ -313,6 +313,8 @@ public sealed class MusicBrowser(
         AnsiConsole.MarkupLine($"[grey]{FormatKey(settings.Shortcuts.SeekBackward)}/{FormatKey(settings.Shortcuts.SeekForward)}[/]  Seek backward/forward 10 seconds");
         AnsiConsole.MarkupLine($"[grey]{FormatKey(settings.Shortcuts.VolumeDown)}/{FormatKey(settings.Shortcuts.VolumeUp)}[/]          Lower/raise volume");
         AnsiConsole.MarkupLine($"[grey]{FormatKey(settings.Shortcuts.Mute)}[/]                Mute or unmute");
+        AnsiConsole.MarkupLine("[grey]Select a track[/]      Play now or add it to the queue");
+        AnsiConsole.MarkupLine("[grey]Queue[/]               View, remove, move, clear, or start queued tracks");
         AnsiConsole.MarkupLine("[grey]Press any key to return.[/]");
         Console.ReadKey(intercept: true);
     }
@@ -331,9 +333,6 @@ public sealed class MusicBrowser(
 
     private async Task<bool> HandlePlaybackKeyAsync(ConsoleKey key)
     {
-        if (playbackSession is null || playbackTask?.IsCompleted != false)
-            return false;
-
         var shortcuts = settings.Shortcuts;
         if (key == shortcuts.PauseResume)
         {
@@ -343,9 +342,15 @@ public sealed class MusicBrowser(
 
         if (key == shortcuts.Next)
         {
-            RequestPlaybackAction(PlaybackAction.Next);
+            if (IsPlaybackActive())
+                RequestPlaybackAction(PlaybackAction.Next);
+            else
+                await StartNextQueuedTrackAsync();
             return true;
         }
+
+        if (playbackSession is null || playbackTask?.IsCompleted != false)
+            return false;
 
         if (key == shortcuts.Previous)
         {
@@ -439,10 +444,12 @@ public sealed class MusicBrowser(
             {
                 choices.Insert(0, new Choice($"Play all tracks ({audioTracks.Count})", null, ChoiceAction.PlayAll));
                 choices.Insert(1, new Choice($"Shuffle all tracks ({audioTracks.Count})", null, ChoiceAction.PlayAllShuffled));
+                choices.Insert(2, new Choice($"Add all tracks to queue ({audioTracks.Count})", null, ChoiceAction.AddAllToQueue));
             }
 
             if (path.Count == 1)
             {
+                choices.Add(new Choice("Queue", null, ChoiceAction.Queue));
                 choices.Add(new Choice("Search", null, ChoiceAction.Search));
                 choices.Add(new Choice("Settings", null, ChoiceAction.Settings));
             }
@@ -472,6 +479,14 @@ public sealed class MusicBrowser(
                     Shuffle(shuffledTracks);
                     await StartPlaybackAsync(shuffledTracks, 0);
                     break;
+                case ChoiceAction.AddAllToQueue:
+                    playbackQueue.AddRange(audioTracks);
+                    AnsiConsole.MarkupLine($"[green]Added {audioTracks.Count} track(s) to the queue.[/]");
+                    break;
+                case ChoiceAction.Queue:
+                    if (await ShowQueueAsync())
+                        return;
+                    break;
                 case ChoiceAction.Search:
                     if (await SearchAsync(server))
                         return;
@@ -484,8 +499,21 @@ public sealed class MusicBrowser(
                     path.Push(container);
                     break;
                 case ChoiceAction.Entry when selected.Entry is AudioTrack track:
-                    var index = audioTracks.FindIndex(item => item == track);
-                    await StartPlaybackAsync(audioTracks, index);
+                    var action = await PromptTrackActionAsync(track);
+                    if (action == TrackAction.Play)
+                    {
+                        var index = audioTracks.FindIndex(item => item == track);
+                        await StartPlaybackAsync(audioTracks, index);
+                    }
+                    else if (action == TrackAction.Add)
+                    {
+                        playbackQueue.Add(track);
+                        AnsiConsole.MarkupLine("[green]Added track to the queue.[/]");
+                    }
+                    else if (action == TrackAction.Quit)
+                    {
+                        return;
+                    }
                     break;
                 case ChoiceAction.Quit:
                     return;
@@ -536,7 +564,104 @@ public sealed class MusicBrowser(
             return true;
 
         var selectedTrack = (AudioTrack)selected.Entry!;
-        await StartPlaybackAsync(matches, matches.FindIndex(track => track == selectedTrack));
+        var action = await PromptTrackActionAsync(selectedTrack);
+        if (action == TrackAction.Play)
+            await StartPlaybackAsync(matches, matches.FindIndex(track => track == selectedTrack));
+        else if (action == TrackAction.Add)
+            playbackQueue.Add(selectedTrack);
+        else if (action == TrackAction.Quit)
+            return true;
+        return false;
+    }
+
+    private async Task<TrackAction> PromptTrackActionAsync(AudioTrack track)
+    {
+        var choices = new[]
+        {
+            "Play now",
+            "Add to queue",
+            "Back"
+        };
+        var selected = await PromptMenuAsync(FormatTrack(track), choices, value => value);
+        return selected switch
+        {
+            0 => TrackAction.Play,
+            1 => TrackAction.Add,
+            QuitMenuResult => TrackAction.Quit,
+            _ => TrackAction.Back
+        };
+    }
+
+    private async Task<bool> ShowQueueAsync()
+    {
+        while (true)
+        {
+            var choices = playbackQueue.Upcoming
+                .Select((track, index) => new QueueChoice($"{index + 1}. {FormatTrack(track)}", index))
+                .ToList();
+            choices.Add(new QueueChoice("Next", null, QueueAction.Next));
+            choices.Add(new QueueChoice("Clear queue", null, QueueAction.Clear));
+            choices.Add(new QueueChoice("Back", null, QueueAction.Back));
+
+            var title = playbackQueue.Current is { } current
+                ? $"Queue (Now playing: {FormatTrack(current)})"
+                : "Queue (Nothing playing)";
+            var selected = await PromptMenuAsync(title, choices, choice => choice.Label);
+            if (selected is QuitMenuResult or BackMenuResult)
+                return selected == QuitMenuResult;
+
+            var choice = choices[selected];
+            if (choice.Action == QueueAction.Next)
+            {
+                await StartNextQueuedTrackAsync();
+            }
+            else if (choice.Action == QueueAction.Clear)
+            {
+                playbackQueue.Clear();
+                AnsiConsole.MarkupLine("[green]Queue cleared.[/]");
+            }
+            else if (choice.Action == QueueAction.Back)
+            {
+                return false;
+            }
+            else if (choice.Index is { } index)
+            {
+                if (await ShowQueueItemActionsAsync(index))
+                    return true;
+            }
+        }
+    }
+
+    private async Task<bool> ShowQueueItemActionsAsync(int index)
+    {
+        if (index < 0 || index >= playbackQueue.Upcoming.Count)
+            return false;
+
+        var track = playbackQueue.Upcoming[index];
+        var choices = new[]
+        {
+            "Remove",
+            "Move up",
+            "Move down",
+            "Back"
+        };
+        var selected = await PromptMenuAsync($"{index + 1}. {FormatTrack(track)}", choices, value => value);
+        if (selected == QuitMenuResult)
+            return true;
+
+        switch (selected)
+        {
+            case 0:
+                playbackQueue.RemoveAt(index);
+                break;
+            case 1 when index > 0:
+                playbackQueue.Move(index, index - 1);
+                break;
+            case 2 when index < playbackQueue.Upcoming.Count - 1:
+                playbackQueue.Move(index, index + 1);
+                break;
+        }
+
         return false;
     }
 
@@ -701,15 +826,35 @@ public sealed class MusicBrowser(
     }
 
     private async Task StartPlaybackAsync(
-        IReadOnlyList<AudioTrack> queue,
+        IReadOnlyList<AudioTrack> tracks,
         int startIndex,
         TimeSpan? resumePosition = null)
     {
-        if (queue.Count == 0 || startIndex < 0 || startIndex >= queue.Count)
+        if (tracks.Count == 0 || startIndex < 0 || startIndex >= tracks.Count)
             return;
 
         await StopPlaybackAsync();
-        var session = new PlaybackSession(queue.ToList(), startIndex);
+        playbackQueue.SetCurrent(tracks[startIndex], tracks.Skip(startIndex + 1));
+        await StartCurrentPlaybackAsync(resumePosition);
+    }
+
+    private async Task StartNextQueuedTrackAsync()
+    {
+        if (IsPlaybackActive())
+            return;
+
+        if (playbackQueue.AdvanceNext() is null)
+            return;
+
+        await StartCurrentPlaybackAsync();
+    }
+
+    private async Task StartCurrentPlaybackAsync(TimeSpan? resumePosition = null)
+    {
+        if (playbackQueue.Current is null)
+            return;
+
+        var session = new PlaybackSession();
         playbackSession = session;
         playbackTask = RunPlaybackAsync(session, resumePosition);
         await Task.Yield();
@@ -717,25 +862,23 @@ public sealed class MusicBrowser(
 
     private async Task RunPlaybackAsync(PlaybackSession session, TimeSpan? resumePosition)
     {
-        var index = session.CurrentIndex;
-        while (index >= 0 && index < session.Queue.Count)
+        while (playbackQueue.Current is { } track)
         {
-            session.CurrentIndex = index;
             var action = await PlayWithRetryAsync(
                 session,
-                session.Queue[index],
-                index,
-                session.Queue.Count,
+                track,
                 resumePosition);
             resumePosition = null;
             switch (action)
             {
                 case PlaybackAction.Next:
                 case PlaybackAction.Completed:
-                    index++;
+                    if (playbackQueue.AdvanceNext() is null)
+                        return;
                     break;
                 case PlaybackAction.Previous:
-                    index = Math.Max(0, index - 1);
+                    if (playbackQueue.MovePrevious() is null)
+                        return;
                     break;
                 default:
                     return;
@@ -748,15 +891,13 @@ public sealed class MusicBrowser(
     private async Task<PlaybackAction> PlayWithRetryAsync(
         PlaybackSession session,
         AudioTrack track,
-        int queueIndex,
-        int queueCount,
         TimeSpan? resumePosition)
     {
         for (var attempt = 1; attempt <= MaxPlaybackAttempts; attempt++)
         {
             try
             {
-                return await PlayTrackAsync(session, track, queueIndex, queueCount, resumePosition);
+                return await PlayTrackAsync(session, track, resumePosition);
             }
             catch (Exception ex) when (attempt < MaxPlaybackAttempts && !session.IsStopping)
             {
@@ -778,8 +919,6 @@ public sealed class MusicBrowser(
     private async Task<PlaybackAction> PlayTrackAsync(
         PlaybackSession session,
         AudioTrack track,
-        int queueIndex,
-        int queueCount,
         TimeSpan? resumePosition)
     {
         var started = false;
@@ -923,9 +1062,27 @@ public sealed class MusicBrowser(
         Entry,
         PlayAll,
         PlayAllShuffled,
+        AddAllToQueue,
+        Queue,
         Search,
         Settings,
         Quit
+    }
+
+    private enum TrackAction
+    {
+        Back,
+        Play,
+        Add,
+        Quit
+    }
+
+    private enum QueueAction
+    {
+        Item,
+        Next,
+        Clear,
+        Back
     }
 
     private enum PlaybackAction
@@ -943,10 +1100,13 @@ public sealed class MusicBrowser(
 
     private sealed record ServerOption(MediaServer Server, int? ItemCount);
 
-    private sealed class PlaybackSession(List<AudioTrack> queue, int currentIndex)
+    private sealed record QueueChoice(
+        string Label,
+        int? Index,
+        QueueAction Action = QueueAction.Item);
+
+    private sealed class PlaybackSession
     {
-        public IReadOnlyList<AudioTrack> Queue { get; } = queue;
-        public int CurrentIndex { get; set; } = currentIndex;
         public PlaybackAction RequestedAction { get; set; } = PlaybackAction.Completed;
         public bool IsStopping => RequestedAction == PlaybackAction.Stop;
     }

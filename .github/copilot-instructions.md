@@ -38,9 +38,8 @@ dotnet publish src/NasAmp/NasAmp.csproj -c Release -r win-x64 --self-contained f
 ```
 
 The application requires Windows, an interactive console, an audio output
-device, and a UPnP/DLNA MediaServer reachable over IPv4. There is currently no
-test project or configured lint command. If tests are added, run one test with
-the standard .NET filter form, for example:
+device, and a UPnP/DLNA MediaServer reachable over IPv4. The queue unit tests are in `tests/NasAmp.Tests`. There is no configured lint
+command. Run one test with the standard .NET filter form, for example:
 
 ```powershell
 dotnet test NasAmp.sln --filter "FullyQualifiedName~Namespace.TypeName.TestName"
@@ -93,6 +92,11 @@ dotnet test NasAmp.sln --filter "FullyQualifiedName~Namespace.TypeName.TestName"
   shortcuts in `AppSettingsStore`. Auto-resume must use the persisted
   `SelectedServerStore` server rather than a newly selected server, and playback
   state is saved before stopping so the next run can resume the same stream.
+- `PlaybackQueue` is application-level and target-agnostic. It owns the current
+  track, upcoming tracks, queue ordering, removal, clearing, and previous/next
+  advancement; do not couple it to `IAudioPlayer`, VLC, UPnP renderers, or
+  persistence. The UI translates browse selections into queue operations and
+  the playback layer consumes the current `AudioTrack`.
 - Use nullable reference types and implicit usings as enabled by the project.
   Follow the existing file-scoped namespaces, primary constructors, records for
   transport/domain values, and async APIs with optional cancellation tokens.
