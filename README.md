@@ -29,6 +29,11 @@ The footer shows the active controls and playback position. Long folders are
 paged to fit the terminal; j/k and the arrow keys continue across page
 boundaries.
 Folders containing tracks offer both ordered and shuffled playback.
+Selecting a track offers "Play now" or "Add to queue". Folders also offer
+"Add all tracks to queue". The Queue screen displays the current item and
+upcoming playback order, and supports removing an item, moving it up or down,
+clearing upcoming items, and starting the next queued item. The `N`/Next
+shortcut advances the application queue; queue contents are not persisted.
 The available folders depend on the server. The root menu also supports
 library search and settings; auto-resume and keyboard shortcuts can be
 configured there.
@@ -42,7 +47,9 @@ Version 0.1 uses SSDP discovery, UPnP ContentDirectory Browse, DIDL-Lite, and
 HTTP audio resources. Browsing is paged. Windows Media Foundation determines
 which streamed formats are playable, so not every server resource or codec
 will work. Search uses the server's UPnP Search action when available and
-falls back to recursive browsing. The app does not yet support playlists.
+falls back to recursive browsing. The application queue is separate from
+media discovery and the local playback target; persistent playlists are not
+supported.
 Discovery is IPv4 only; servers on other subnets may not be found.
 
 The solution contains one console project, with separate `Discovery`, `Upnp`,
