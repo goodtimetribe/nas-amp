@@ -18,17 +18,23 @@ dotnet run --project src/NasAmp
 ```
 
 Use the arrow keys and Enter to select a server and navigate its containers.
-Select an audio track to play it; press any key to stop and return to browsing.
+Select an audio track to start background playback; you can continue browsing
+while it plays. The Now playing menu provides pause/resume, seek, volume, mute,
+next/previous, and stop controls. It shows the current position, duration when
+available, track metadata, and queue position.
 The available folders depend on the server. Select Back to go up, or Exit at
-the root to quit.
+the root to quit. The root menu also supports library search and settings;
+auto-resume and keyboard shortcuts can be configured there.
+The server picker shows the number of root items discovered for each server.
+When auto-resume is enabled, NasAmp uses the last selected server and resumes
+the last saved track position before opening the browser.
 
 ## Current scope
 
 Version 0.1 uses SSDP discovery, UPnP ContentDirectory Browse, DIDL-Lite, and
 HTTP audio resources. Browsing is paged. Windows Media Foundation determines
 which streamed formats are playable, so not every server resource or codec
-will work. The app does not yet support search, pause, seeking, playlists,
-volume controls, or automatic next/previous tracks. Discovery is IPv4 only;
+will work. The app does not yet support playlists. Discovery is IPv4 only;
 servers on other subnets may not be found.
 
 The solution contains one console project, with separate `Discovery`, `Upnp`,
