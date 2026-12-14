@@ -65,6 +65,57 @@ public sealed class PlaybackQueueTests
     }
 
     [Fact]
+    public void InsertNextAndInsertAtChangeOnlyUpcomingOrder()
+    {
+        var current = Track("current");
+        var second = Track("second");
+        var third = Track("third");
+        var insertedNext = Track("inserted-next");
+        var insertedAt = Track("inserted-at");
+        var queue = new PlaybackQueue();
+        queue.SetCurrent(current, [second, third]);
+
+        queue.InsertNext(insertedNext);
+        queue.InsertAt(2, insertedAt);
+
+        Assert.Same(current, queue.Current);
+        Assert.Equal([insertedNext, second, insertedAt, third], queue.Upcoming);
+    }
+
+    [Fact]
+    public void IdentityBasedMutationTargetsTheQueuedInstance()
+    {
+        var first = Track("same");
+        var second = Track("same");
+        var queue = new PlaybackQueue();
+        queue.SetCurrent(Track("current"), [first, second]);
+
+        Assert.True(queue.Remove(second));
+        Assert.Equal([first], queue.Upcoming);
+        Assert.False(queue.Move(second, -1));
+    }
+
+    [Fact]
+    public async Task ConcurrentMutationAndAdvanceLeaveOneConsistentNextTrack()
+    {
+        var current = Track("current");
+        var first = Track("first");
+        var inserted = Track("inserted");
+        var queue = new PlaybackQueue();
+        queue.SetCurrent(current, [first]);
+
+        await Task.WhenAll(
+            Task.Run(() => queue.InsertNext(inserted)),
+            Task.Run(() => queue.AdvanceNext()));
+
+        Assert.True(ReferenceEquals(queue.Current, first)
+            || ReferenceEquals(queue.Current, inserted));
+        Assert.Single(queue.Upcoming);
+        Assert.Contains(queue.Upcoming, track =>
+            ReferenceEquals(track, first) || ReferenceEquals(track, inserted));
+    }
+
+    [Fact]
     public void AdvanceAndPreviousMoveBetweenHistoryAndUpcoming()
     {
         var first = Track("first");

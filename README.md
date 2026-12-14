@@ -2,8 +2,15 @@
 
 NasAmp is an open-source Windows console music browser and player for
 UPnP/DLNA MediaServers, including Synology MediaServer. It discovers servers
-on the local network, browses their ContentDirectory, and streams audio directly
-to the Windows audio system. It does not launch an external player.
+on the local network, browses their ContentDirectory, and plays selected audio
+either through the local Windows audio system or on a discovered Chromecast
+target. It does not launch an external player.
+
+For local playback, NasAmp reads the server resource through Windows Media
+Foundation and sends it to the selected Windows audio device. For Chromecast
+playback, NasAmp serves the selected resource through a temporary LAN-local
+HTTP endpoint and loads it into the receiver's Default Media Receiver. The
+application queue remains authoritative for both destinations.
 
 ## Requirements
 
@@ -11,6 +18,8 @@ to the Windows audio system. It does not launch an external player.
 - [.NET 10 SDK](https://dotnet.microsoft.com/download) to build and run
 - A UPnP MediaServer on the same IPv4 network, with SSDP multicast and HTTP
   traffic allowed by the firewall
+- Optional: a Chromecast-compatible receiver on the same LAN, with Cast
+  discovery and receiver TCP/TLS traffic allowed
 
 ```powershell
 dotnet restore NasAmp.sln
@@ -29,15 +38,18 @@ The footer shows the active controls and playback position. Long folders are
 paged to fit the terminal; j/k and the arrow keys continue across page
 boundaries.
 Folders containing tracks offer both ordered and shuffled playback.
-Selecting a track offers "Play now" or "Add to queue". Folders also offer
-"Add all tracks to queue". The Queue screen displays the current item and
-upcoming playback order, and supports removing an item, moving it up or down,
-clearing upcoming items, and starting the next queued item. The `N`/Next
-shortcut advances the application queue; queue contents are not persisted.
+Selecting a track offers "Play now", "Add to queue", or "Insert next".
+Folders also offer "Add all tracks to queue". The Queue screen displays the
+current item and upcoming playback order, and supports removing an item,
+moving it up or down, clearing upcoming items, and starting the next queued
+item. Queue edits apply immediately to both local and Chromecast playback
+without restarting the current track. The `N`/Next shortcut advances the
+application queue; queue contents are not persisted.
 The root menu's playback-destination entry lists available targets and lets
-you select the active one. Local Windows playback is selected by default;
-changing targets stops active local playback but leaves the application queue
-unchanged.
+you select the active one. Local Windows playback is selected by default.
+Chromecast targets are discovered automatically and can be selected before
+starting playback. Changing targets stops active playback but leaves the
+application queue unchanged.
 NasAmp also performs a best-effort SSDP scan for UPnP/DLNA MediaRenderers at
 startup and refreshes the renderer list periodically. Discovered renderer
 names appear as destinations, but remote playback control is not implemented
@@ -46,16 +58,23 @@ diagnostics are written to `discovery.log` in the application's current
 working directory.
 Chromecast-capable devices are discovered separately through mDNS/DNS-SD using
 `_googlecast._tcp.local`; DIAL and Sony-specific SSDP endpoints do not create
-Cast targets. Cast targets are registered with stable metadata. Cast V2 TLS framing,
-protobuf messages, receiver status, heartbeat, and default media receiver
-session setup are implemented behind injectable transport boundaries. Selecting
-a Cast target and playing a supported local track registers an opaque HTTP media
-resource on a LAN-local listener and sends a single-track media `LOAD` to the
-Default Media Receiver. The current playback slice supports common MP3, M4A/MP4,
-AAC, WAV, and FLAC extensions without transcoding, plus remote pause, resume,
-stop, seek, volume, and mute using the active Cast session. Chromecast playback
-advances through NasAmp's application queue after natural `FINISHED` status;
-receiver-side queueing, repeat, shuffle, and album-art serving remain out of scope.
+Cast targets. Cast targets are registered with stable metadata. Cast V2 TLS
+framing, protobuf messages, receiver status, heartbeat, and Default Media
+Receiver session setup are implemented behind injectable transport boundaries.
+When a Cast target is selected, NasAmp registers an opaque HTTP media resource
+on a LAN-local listener and sends a single-track media `LOAD` to the receiver.
+The receiver must be able to reach the advertised LAN address; firewall or
+network-isolation rules that block that HTTP connection prevent playback.
+
+Cast playback supports common MP3, M4A/MP4, AAC, WAV, and FLAC extensions
+without transcoding. Pause, resume, stop, seek, receiver volume, and mute are
+available through the active Cast session. Natural completion automatically
+loads the next item from the same NasAmp application queue while reusing the
+healthy Cast connection, receiver session, and application transport. Duplicate
+or stale receiver status messages do not advance the queue twice. The final
+track leaves the Cast target selected and reports queue completion.
+Receiver-side queueing, repeat, shuffle, crossfade, preloading, and album-art
+serving remain out of scope.
 Cast frames are length-prefixed with a four-byte big-endian size and are
 limited to 4 MiB to prevent unbounded allocations from malformed input.
 Cast TLS validation is isolated to the Cast transport: trusted certificates
