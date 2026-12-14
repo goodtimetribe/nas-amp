@@ -8,6 +8,7 @@ public sealed class PlaybackQueue
     private readonly List<AudioTrack> history = [];
 
     public AudioTrack? Current { get; private set; }
+    public int CurrentIndex => history.Count;
 
     public IReadOnlyList<AudioTrack> Upcoming => upcoming;
 

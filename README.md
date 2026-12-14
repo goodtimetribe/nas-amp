@@ -34,6 +34,40 @@ Selecting a track offers "Play now" or "Add to queue". Folders also offer
 upcoming playback order, and supports removing an item, moving it up or down,
 clearing upcoming items, and starting the next queued item. The `N`/Next
 shortcut advances the application queue; queue contents are not persisted.
+The root menu's playback-destination entry lists available targets and lets
+you select the active one. Local Windows playback is selected by default;
+changing targets stops active local playback but leaves the application queue
+unchanged.
+NasAmp also performs a best-effort SSDP scan for UPnP/DLNA MediaRenderers at
+startup and refreshes the renderer list periodically. Discovered renderer
+names appear as destinations, but remote playback control is not implemented
+yet; selecting one is only preparation for a future renderer target. Discovery
+diagnostics are written to `discovery.log` in the application's current
+working directory.
+Chromecast-capable devices are discovered separately through mDNS/DNS-SD using
+`_googlecast._tcp.local`; DIAL and Sony-specific SSDP endpoints do not create
+Cast targets. Cast targets are registered with stable metadata. Cast V2 TLS framing,
+protobuf messages, receiver status, heartbeat, and default media receiver
+session setup are implemented behind injectable transport boundaries. Selecting
+a Cast target and playing a supported local track registers an opaque HTTP media
+resource on a LAN-local listener and sends a single-track media `LOAD` to the
+Default Media Receiver. The current playback slice supports common MP3, M4A/MP4,
+AAC, WAV, and FLAC extensions without transcoding, plus remote pause, resume,
+stop, seek, volume, and mute using the active Cast session. Chromecast playback
+advances through NasAmp's application queue after natural `FINISHED` status;
+receiver-side queueing, repeat, shuffle, and album-art serving remain out of scope.
+Cast frames are length-prefixed with a four-byte big-endian size and are
+limited to 4 MiB to prevent unbounded allocations from malformed input.
+Cast TLS validation is isolated to the Cast transport: trusted certificates
+are accepted normally, while valid self-signed/name-mismatched certificates
+are accepted only for mDNS-discovered private or `.local` endpoints. Global
+certificate validation is not changed.
+From the Playback destinations menu, use `Test connection/status` to exercise
+the selected Cast endpoint without launching an application or changing the
+queue. `Ensure Default Media Receiver session` is a separate explicit
+operation that reuses or launches `CC1AD845`; it does not send media LOAD.
+Detailed Cast and media-server diagnostics remain in `discovery.log`; the
+interactive console shows only concise playback status.
 The available folders depend on the server. The root menu also supports
 library search and settings; auto-resume and keyboard shortcuts can be
 configured there.
@@ -54,7 +88,12 @@ Discovery is IPv4 only; servers on other subnets may not be found.
 
 The solution contains one console project, with separate `Discovery`, `Upnp`,
 `Media`, `Playback`, and `UI` folders. It uses Spectre.Console for the UI,
-NAudio for playback, `HttpClient` for HTTP/SOAP, and .NET sockets for SSDP.
+NAudio for local playback, `HttpClient` for HTTP/SOAP, and .NET sockets for
+SSDP. Chromecast discovery uses the MIT-licensed Haukcode.Mdns package for
+mDNS/DNS-SD browsing. Playback destinations are represented by `IPlaybackTarget`; implementations include local Windows playback and the
+single-track Chromecast target. Renderer discovery uses the well-known
+SSDP/UPnP protocols through BCL networking and is isolated from playback
+control. The application queue remains independent of the destination.
 
 ## Synology reference
 

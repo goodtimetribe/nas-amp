@@ -10,15 +10,18 @@ namespace NasAmp.UI;
 public sealed class MusicBrowser(
     IMediaServerDiscovery discovery,
     IContentDirectoryClient content,
-    IAudioPlayer player,
+    PlaybackTargetCatalog playbackTargets,
     SelectedServerStore serverStore,
-    AppSettingsStore settingsStore)
+    AppSettingsStore settingsStore,
+    Action<string>? log = null)
 {
     private const int MaxPlaybackAttempts = 3;
     private const int BackMenuResult = -1;
     private const int QuitMenuResult = -2;
     private AppSettings settings = new();
     private readonly PlaybackQueue playbackQueue = new();
+    private readonly Action<string> writeLog = log ?? (_ => { });
+    private IPlaybackTarget CurrentTarget => playbackTargets.CurrentTarget;
     private PlaybackSession? playbackSession;
     private Task? playbackTask;
 
@@ -278,16 +281,16 @@ public sealed class MusicBrowser(
 
     private string GetPlaybackFooterLine(int? page = null, int? pageCount = null)
     {
-        var duration = player.TotalTime is { } total ? FormatTime(total) : "live";
-        var status = player.State == AudioPlaybackState.Paused ? "Paused" : "Playing";
-        var volume = settings.Muted ? "muted" : $"{player.Volume:P0}";
+        var duration = CurrentTarget.TotalTime is { } total ? FormatTime(total) : "live";
+        var status = CurrentTarget.State == AudioPlaybackState.Paused ? "Paused" : "Playing";
+        var volume = IsTargetMuted() ? "muted" : $"{GetTargetVolume():P0}";
         var playback = IsPlaybackActive()
-            ? $"{status}  {FormatTime(player.CurrentTime)} / {duration}  Volume: {volume}"
+            ? $"{status}  {FormatTime(CurrentTarget.CurrentTime)} / {duration}  Volume: {volume}"
             : $"Volume: {volume}";
         var paging = page is { } current && pageCount is > 1
             ? $"   Page {current}/{pageCount}"
             : string.Empty;
-        return $"{playback}{paging}   j/k or arrows: move   Enter: select   Backspace: back   h: help   q/Esc: quit";
+        return $"Target: {playbackTargets.Current.DisplayName}   {playback}{paging}   j/k or arrows: move   Enter: select   Backspace: back   h: help   q/Esc: quit";
     }
 
     private sealed class MenuLayout(int trackRow, int footerRow, string trackLine)
@@ -315,6 +318,7 @@ public sealed class MusicBrowser(
         AnsiConsole.MarkupLine($"[grey]{FormatKey(settings.Shortcuts.Mute)}[/]                Mute or unmute");
         AnsiConsole.MarkupLine("[grey]Select a track[/]      Play now or add it to the queue");
         AnsiConsole.MarkupLine("[grey]Queue[/]               View, remove, move, clear, or start queued tracks");
+        AnsiConsole.MarkupLine("[grey]Playback target[/]    Select a destination or run Cast connection/session diagnostics");
         AnsiConsole.MarkupLine("[grey]Press any key to return.[/]");
         Console.ReadKey(intercept: true);
     }
@@ -336,14 +340,14 @@ public sealed class MusicBrowser(
         var shortcuts = settings.Shortcuts;
         if (key == shortcuts.PauseResume)
         {
-            TogglePause();
+            await TogglePauseAsync();
             return true;
         }
 
         if (key == shortcuts.Next)
         {
             if (IsPlaybackActive())
-                RequestPlaybackAction(PlaybackAction.Next);
+                await RequestPlaybackActionAsync(PlaybackAction.Next);
             else
                 await StartNextQueuedTrackAsync();
             return true;
@@ -354,25 +358,25 @@ public sealed class MusicBrowser(
 
         if (key == shortcuts.Previous)
         {
-            RequestPlaybackAction(PlaybackAction.Previous);
+            await RequestPlaybackActionAsync(PlaybackAction.Previous);
             return true;
         }
 
         if (key == shortcuts.Stop)
         {
-            RequestPlaybackAction(PlaybackAction.Stop);
+            await RequestPlaybackActionAsync(PlaybackAction.Stop);
             return true;
         }
 
         if (key == shortcuts.SeekBackward)
         {
-            player.Seek(player.CurrentTime - TimeSpan.FromSeconds(10));
+            await SeekAsync(CurrentTarget.CurrentTime - TimeSpan.FromSeconds(10));
             return true;
         }
 
         if (key == shortcuts.SeekForward)
         {
-            player.Seek(player.CurrentTime + TimeSpan.FromSeconds(10));
+            await SeekAsync(CurrentTarget.CurrentTime + TimeSpan.FromSeconds(10));
             return true;
         }
 
@@ -390,8 +394,18 @@ public sealed class MusicBrowser(
 
         if (key == shortcuts.Mute)
         {
-            settings.Muted = !settings.Muted;
-            ApplyVolume();
+            var muted = !IsTargetMuted();
+            if (CurrentTarget is IAsyncPlaybackTargetVolume asyncVolume)
+            {
+                await RunAsyncControlAsync(
+                    cancellationToken => asyncVolume.SetMutedAsync(muted, cancellationToken));
+                settings.Muted = asyncVolume.ReceiverMuted ?? muted;
+            }
+            else
+            {
+                settings.Muted = muted;
+                ApplyVolume();
+            }
             await settingsStore.SaveAsync(settings);
             return true;
         }
@@ -449,6 +463,10 @@ public sealed class MusicBrowser(
 
             if (path.Count == 1)
             {
+                choices.Add(new Choice(
+                    $"Playback target: {playbackTargets.Current.DisplayName}",
+                    null,
+                    ChoiceAction.PlaybackTarget));
                 choices.Add(new Choice("Queue", null, ChoiceAction.Queue));
                 choices.Add(new Choice("Search", null, ChoiceAction.Search));
                 choices.Add(new Choice("Settings", null, ChoiceAction.Settings));
@@ -485,6 +503,10 @@ public sealed class MusicBrowser(
                     break;
                 case ChoiceAction.Queue:
                     if (await ShowQueueAsync())
+                        return;
+                    break;
+                case ChoiceAction.PlaybackTarget:
+                    if (await ShowPlaybackTargetsAsync())
                         return;
                     break;
                 case ChoiceAction.Search:
@@ -630,6 +652,98 @@ public sealed class MusicBrowser(
                     return true;
             }
         }
+    }
+
+    private async Task<bool> ShowPlaybackTargetsAsync()
+    {
+        var choices = playbackTargets.Available
+            .Select(target => new TargetChoice(
+                target.Id == playbackTargets.Current.Id
+                    ? $"{target.DisplayName} (selected)"
+                    : target.DisplayName,
+                target.Id,
+                TargetChoiceAction.Select))
+            .Append(new TargetChoice("Test connection/status", null, TargetChoiceAction.TestConnection))
+            .Append(new TargetChoice(
+                "Ensure Default Media Receiver session",
+                null,
+                TargetChoiceAction.EnsureSession))
+            .Append(new TargetChoice("Back", null))
+            .ToList();
+        var selected = await PromptMenuAsync(
+            "Playback destinations",
+            choices,
+            choice => choice.Label);
+        if (selected == QuitMenuResult)
+            return true;
+        if (selected == BackMenuResult)
+            return false;
+
+        var target = choices[selected];
+        if (target.Action == TargetChoiceAction.TestConnection)
+        {
+            await RunTargetDiagnosticAsync(ensureSession: false);
+            return false;
+        }
+
+        if (target.Action == TargetChoiceAction.EnsureSession)
+        {
+            await RunTargetDiagnosticAsync(ensureSession: true);
+            return false;
+        }
+
+        if (target.Id is null)
+            return false;
+
+        if (!string.Equals(target.Id, playbackTargets.Current.Id, StringComparison.OrdinalIgnoreCase))
+        {
+            if (IsPlaybackActive())
+                await StopPlaybackAsync();
+
+            playbackTargets.Select(target.Id);
+            ApplyVolume();
+        }
+
+        return false;
+    }
+
+    private async Task RunTargetDiagnosticAsync(bool ensureSession)
+    {
+        var choices = playbackTargets.Available
+            .Where(target => target.Target is IPlaybackTargetDiagnostics)
+            .Select(target => new TargetChoice(target.DisplayName, target.Id))
+            .Append(new TargetChoice("Back", null))
+            .ToList();
+        if (choices.Count == 1)
+        {
+            AnsiConsole.MarkupLine("[yellow]No playback targets support this diagnostic.[/]");
+            Console.ReadKey(intercept: true);
+            return;
+        }
+
+        var selected = await PromptMenuAsync(
+            ensureSession ? "Ensure receiver session" : "Test connection/status",
+            choices,
+            choice => choice.Label);
+        if (selected is QuitMenuResult or BackMenuResult)
+            return;
+
+        var target = choices[selected];
+        if (target.Id is null
+            || playbackTargets.Available.FirstOrDefault(item => item.Id == target.Id)?.Target
+                is not IPlaybackTargetDiagnostics diagnostics)
+            return;
+
+        var result = ensureSession
+            ? await diagnostics.EnsureSessionAsync()
+            : await diagnostics.TestConnectionAsync();
+        AnsiConsole.Clear();
+        AnsiConsole.MarkupLine(
+            $"[bold]{(ensureSession ? "Ensure receiver session" : "Test connection/status")}[/]");
+        var color = result.Succeeded ? "green" : "red";
+        AnsiConsole.MarkupLine($"[{color}]{Markup.Escape(result.Message)}[/]");
+        AnsiConsole.MarkupLine("[grey]Press any key to return.[/]");
+        Console.ReadKey(intercept: true);
     }
 
     private async Task<bool> ShowQueueItemActionsAsync(int index)
@@ -854,7 +968,7 @@ public sealed class MusicBrowser(
         if (playbackQueue.Current is null)
             return;
 
-        var session = new PlaybackSession();
+        var session = new PlaybackSession(CurrentTarget);
         playbackSession = session;
         playbackTask = RunPlaybackAsync(session, resumePosition);
         await Task.Yield();
@@ -864,6 +978,7 @@ public sealed class MusicBrowser(
     {
         while (playbackQueue.Current is { } track)
         {
+            var target = session.Target;
             var action = await PlayWithRetryAsync(
                 session,
                 track,
@@ -873,8 +988,43 @@ public sealed class MusicBrowser(
             {
                 case PlaybackAction.Next:
                 case PlaybackAction.Completed:
-                    if (playbackQueue.AdvanceNext() is null)
+                    if (target is ChromecastPlaybackTarget castTargetForClaim)
+                    {
+                        writeLog(
+                            $"Cast queue advancement claimed: " +
+                            $"generation={castTargetForClaim.PlaybackGeneration}; " +
+                            $"currentIndex={playbackQueue.CurrentIndex}");
+                    }
+                    var previousTrack = playbackQueue.Current;
+                    var nextTrack = playbackQueue.AdvanceNext();
+                    if (nextTrack is null)
+                    {
+                        if (action == PlaybackAction.Completed)
+                        {
+                            if (target is ChromecastPlaybackTarget castTarget)
+                            {
+                                writeLog(
+                                    $"Cast queue finished: " +
+                                    $"finalIndex={playbackQueue.CurrentIndex}; " +
+                                    $"target={castTarget.FriendlyName}");
+                                AnsiConsole.MarkupLine(
+                                    $"[grey]Queue finished on {Markup.Escape(castTarget.FriendlyName)}[/]");
+                            }
+
+                            if (target is IAsyncPlaybackTargetControls asyncTarget)
+                                await RunAsyncControlAsync(asyncTarget.StopAsync);
+                            else
+                                target.Stop();
+                        }
                         return;
+                    }
+                    if (target is ChromecastPlaybackTarget)
+                    {
+                        writeLog(
+                            $"Cast queue advancing: from={FormatTrack(previousTrack)}; " +
+                            $"to={FormatTrack(nextTrack)}; " +
+                            $"newIndex={playbackQueue.CurrentIndex}");
+                    }
                     break;
                 case PlaybackAction.Previous:
                     if (playbackQueue.MovePrevious() is null)
@@ -899,9 +1049,14 @@ public sealed class MusicBrowser(
             {
                 return await PlayTrackAsync(session, track, resumePosition);
             }
+            catch (NotSupportedException ex) when (!session.IsStopping)
+            {
+                AnsiConsole.MarkupLine(
+                    $"[yellow]Playback unavailable: {Markup.Escape(GetErrorMessage(ex))}[/]");
+                return PlaybackAction.Stop;
+            }
             catch (Exception ex) when (attempt < MaxPlaybackAttempts && !session.IsStopping)
             {
-                player.Stop();
                 AnsiConsole.MarkupLine(
                     $"[yellow]Playback interrupted: {Markup.Escape(GetErrorMessage(ex))} Retrying ({attempt + 1}/{MaxPlaybackAttempts})...[/]");
                 await Task.Delay(TimeSpan.FromSeconds(attempt));
@@ -921,23 +1076,28 @@ public sealed class MusicBrowser(
         AudioTrack track,
         TimeSpan? resumePosition)
     {
+        var target = session.Target;
         var started = false;
         var completedNormally = false;
         try
         {
-            AnsiConsole.MarkupLine($"Playing: {Markup.Escape(FormatTrack(track))}");
-            await player.PlayAsync(track.ResourceUrl);
+            var actionText = target is ChromecastPlaybackTarget castTarget
+                ? $"Casting to {castTarget.FriendlyName}:"
+                : "Playing:";
+            AnsiConsole.MarkupLine(
+                $"{actionText} {Markup.Escape(FormatTrack(track))}");
+            await target.PlayAsync(track);
             started = true;
-            ApplyVolume();
+            await ApplyVolumeAsync();
             if (resumePosition is { } position && position > TimeSpan.Zero)
-                player.Seek(position);
+                target.Seek(position);
 
             var lastSavedAt = DateTime.UtcNow;
-            while (!player.Completion.IsCompleted)
+            while (!target.Completion.IsCompleted)
             {
                 if (DateTime.UtcNow - lastSavedAt >= TimeSpan.FromSeconds(5))
                 {
-                    SaveLastTrack(track);
+                    SaveLastTrack(track, target);
                     await settingsStore.SaveAsync(settings);
                     lastSavedAt = DateTime.UtcNow;
                 }
@@ -948,8 +1108,11 @@ public sealed class MusicBrowser(
             var action = session.RequestedAction;
             if (action == PlaybackAction.Completed)
             {
-                await player.Completion;
-                completedNormally = true;
+                await target.Completion;
+                completedNormally = target is not IPlaybackCompletionInfo completionInfo
+                    || completionInfo.CompletedNaturally;
+                if (!completedNormally)
+                    action = PlaybackAction.Stop;
             }
 
             return action;
@@ -965,13 +1128,14 @@ public sealed class MusicBrowser(
                 }
                 else
                 {
-                    SaveLastTrack(track);
+                    SaveLastTrack(track, target);
                 }
 
                 await settingsStore.SaveAsync(settings);
             }
 
-            player.Stop();
+            if (!session.TargetStopRequested && !completedNormally)
+                target.Stop();
         }
     }
 
@@ -983,7 +1147,11 @@ public sealed class MusicBrowser(
             return;
 
         session.RequestedAction = PlaybackAction.Stop;
-        player.Stop();
+        session.TargetStopRequested = true;
+        if (session.Target is IAsyncPlaybackTargetControls asyncTarget)
+            await RunAsyncControlAsync(asyncTarget.StopAsync);
+        else
+            session.Target.Stop();
         try
         {
             await task;
@@ -995,38 +1163,138 @@ public sealed class MusicBrowser(
         }
     }
 
-    private void RequestPlaybackAction(PlaybackAction action)
+    private async Task RequestPlaybackActionAsync(PlaybackAction action)
     {
         if (playbackSession is null || playbackTask?.IsCompleted != false)
             return;
 
         playbackSession.RequestedAction = action;
-        player.Stop();
+        playbackSession.TargetStopRequested = true;
+        if (playbackSession.Target is IAsyncPlaybackTargetControls asyncTarget)
+            await RunAsyncControlAsync(asyncTarget.StopAsync);
+        else
+            playbackSession.Target.Stop();
     }
 
-    private void TogglePause()
+    private async Task TogglePauseAsync()
     {
-        if (player.State == AudioPlaybackState.Paused)
-            player.Resume();
-        else if (player.State == AudioPlaybackState.Playing)
-            player.Pause();
+        if (CurrentTarget is IAsyncPlaybackTargetControls asyncTarget)
+        {
+            if (CurrentTarget.State == AudioPlaybackState.Paused)
+                await RunAsyncControlAsync(asyncTarget.ResumeAsync);
+            else if (CurrentTarget.State == AudioPlaybackState.Playing)
+                await RunAsyncControlAsync(asyncTarget.PauseAsync);
+            return;
+        }
+
+        TryTargetAction(() =>
+        {
+            if (CurrentTarget.State == AudioPlaybackState.Paused)
+                CurrentTarget.Resume();
+            else if (CurrentTarget.State == AudioPlaybackState.Playing)
+                CurrentTarget.Pause();
+        });
+    }
+
+    private async Task SeekAsync(TimeSpan position)
+    {
+        if (CurrentTarget is IAsyncPlaybackTargetControls asyncTarget)
+        {
+            await RunAsyncControlAsync(
+                cancellationToken => asyncTarget.SeekAsync(position, cancellationToken));
+            return;
+        }
+
+        TryTargetAction(() => CurrentTarget.Seek(position));
+    }
+
+    private async Task RunAsyncControlAsync(
+        Func<CancellationToken, Task> control,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            await control(cancellationToken);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException
+            or TimeoutException or InvalidDataException or NotSupportedException
+            or OperationCanceledException)
+        {
+            AnsiConsole.MarkupLine(
+                $"[red]Playback control failed: {Markup.Escape(GetErrorMessage(ex))}[/]");
+        }
+    }
+
+    private static void TryTargetAction(Action action)
+    {
+        try
+        {
+            action();
+        }
+        catch (NotSupportedException ex)
+        {
+            AnsiConsole.MarkupLine(
+                $"[yellow]Playback unavailable: {Markup.Escape(ex.Message)}[/]");
+        }
     }
 
     private async Task AdjustVolumeAsync(float delta)
     {
-        settings.Muted = false;
-        settings.Volume = Math.Clamp(settings.Volume + delta, 0f, 1f);
-        ApplyVolume();
+        var volume = Math.Clamp(GetTargetVolume() + delta, 0f, 1f);
+        if (CurrentTarget is IAsyncPlaybackTargetVolume asyncVolume)
+        {
+            if (IsTargetMuted())
+            {
+                await RunAsyncControlAsync(
+                    cancellationToken => asyncVolume.SetMutedAsync(false, cancellationToken));
+                if (asyncVolume.ReceiverMuted == true)
+                    return;
+            }
+
+            await RunAsyncControlAsync(
+                cancellationToken => asyncVolume.SetVolumeAsync(volume, cancellationToken));
+            settings.Muted = asyncVolume.ReceiverMuted ?? false;
+            settings.Volume = asyncVolume.ReceiverVolume ?? volume;
+        }
+        else
+        {
+            settings.Muted = false;
+            settings.Volume = volume;
+            ApplyVolume();
+        }
         await settingsStore.SaveAsync(settings);
     }
 
     private void ApplyVolume() =>
-        player.Volume = settings.Muted ? 0f : Math.Clamp(settings.Volume, 0f, 1f);
+        CurrentTarget.Volume = settings.Muted ? 0f : Math.Clamp(settings.Volume, 0f, 1f);
 
-    private void SaveLastTrack(AudioTrack track)
+    private float GetTargetVolume() =>
+        CurrentTarget is IAsyncPlaybackTargetVolume asyncVolume
+            ? asyncVolume.ReceiverVolume ?? settings.Volume
+            : settings.Volume;
+
+    private bool IsTargetMuted() =>
+        CurrentTarget is IAsyncPlaybackTargetVolume asyncVolume
+            ? asyncVolume.ReceiverMuted ?? settings.Muted
+            : settings.Muted;
+
+    private async Task ApplyVolumeAsync()
+    {
+        if (CurrentTarget is not IAsyncPlaybackTargetVolume asyncVolume)
+        {
+            ApplyVolume();
+            return;
+        }
+
+        await asyncVolume.SetVolumeAsync(Math.Clamp(settings.Volume, 0f, 1f));
+        if (settings.Muted)
+            await asyncVolume.SetMutedAsync(true);
+    }
+
+    private void SaveLastTrack(AudioTrack track, IPlaybackTarget? target = null)
     {
         settings.LastTrack = new SavedTrack(track.Title, track.ResourceUrl, track.Artist, track.Album);
-        settings.LastPositionSeconds = Math.Max(0, player.CurrentTime.TotalSeconds);
+        settings.LastPositionSeconds = Math.Max(0, (target ?? CurrentTarget).CurrentTime.TotalSeconds);
     }
 
     private static string FormatTrack(MediaEntry? entry)
@@ -1064,6 +1332,7 @@ public sealed class MusicBrowser(
         PlayAllShuffled,
         AddAllToQueue,
         Queue,
+        PlaybackTarget,
         Search,
         Settings,
         Quit
@@ -1105,9 +1374,24 @@ public sealed class MusicBrowser(
         int? Index,
         QueueAction Action = QueueAction.Item);
 
-    private sealed class PlaybackSession
+    private enum TargetChoiceAction
     {
+        Select,
+        TestConnection,
+        EnsureSession,
+        Back
+    }
+
+    private sealed record TargetChoice(
+        string Label,
+        string? Id,
+        TargetChoiceAction Action = TargetChoiceAction.Back);
+
+    private sealed class PlaybackSession(IPlaybackTarget target)
+    {
+        public IPlaybackTarget Target { get; } = target;
         public PlaybackAction RequestedAction { get; set; } = PlaybackAction.Completed;
+        public bool TargetStopRequested { get; set; }
         public bool IsStopping => RequestedAction == PlaybackAction.Stop;
     }
 }

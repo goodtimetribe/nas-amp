@@ -1,0 +1,23 @@
+syntax = "proto2";
+
+package cast_channel;
+option csharp_namespace = "NasAmp.Cast.Protocol";
+
+message CastMessage {
+  enum ProtocolVersion {
+    CASTV2_1_0 = 0;
+  }
+
+  required ProtocolVersion protocol_version = 1;
+  required string source_id = 2;
+  required string destination_id = 3;
+  required string namespace = 4;
+  enum PayloadType {
+    STRING = 0;
+    BINARY = 1;
+  }
+
+  optional PayloadType payload_type = 5 [default = STRING];
+  optional bytes payload_utf8 = 6;
+  optional bytes payload_binary = 7;
+}

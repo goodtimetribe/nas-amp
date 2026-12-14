@@ -12,17 +12,23 @@ The runtime flow is:
 1. `Program.cs` enforces Windows and wires the application services.
 2. `Discovery/SsdpMediaServerDiscovery.cs` sends an SSDP `M-SEARCH`, collects
    device-description URLs, and parses them into `MediaServer` records.
-3. `Upnp/DeviceDescription.cs` locates the MediaServer ContentDirectory service
+3. `Discovery/SsdpMediaRendererDiscovery.cs` performs a best-effort SSDP scan
+    for MediaRenderers and registers discovered identities in the playback
+    target catalog. It never performs remote playback control.
+4. `Upnp/DeviceDescription.cs` locates the MediaServer ContentDirectory service
    and resolves its control URL.
-4. `Upnp/ContentDirectoryClient.cs` sends SOAP `Browse` requests in pages of
+5. `Upnp/ContentDirectoryClient.cs` sends SOAP `Browse` requests in pages of
    200 entries.
-5. `Upnp/DidlLiteParser.cs` converts DIDL-Lite containers and playable audio
+6. `Upnp/DidlLiteParser.cs` converts DIDL-Lite containers and playable audio
    resources into `MediaContainer` and `AudioTrack` records.
-6. `UI/MusicBrowser.cs` owns the interactive navigation and delegates playback
-   to `Playback/WindowsAudioPlayer.cs`, which uses NAudio and Media Foundation.
+7. `Playback/PlaybackTargetCatalog.cs` owns the available playback
+    destinations and the current selection. `UI/MusicBrowser.cs` owns the
+    interactive navigation and delegates playback through the selected target;
+    `Playback/WindowsAudioPlayer.cs` is the local NAudio/Media Foundation
+    implementation.
 
 The main abstractions (`IMediaServerDiscovery`, `IContentDirectoryClient`, and
-`IAudioPlayer`) keep discovery, UPnP browsing, and playback replaceable for
+`IPlaybackTarget`) keep discovery, UPnP browsing, and playback replaceable for
 testing or future platform support. `MediaEntry` and its derived records are
 the shared boundary between UPnP parsing and the UI.
 
@@ -72,6 +78,42 @@ dotnet test NasAmp.sln --filter "FullyQualifiedName~Namespace.TypeName.TestName"
   use `Completion` to distinguish natural playback completion from a user stop.
   Background playback exposes `CurrentTime`, `TotalTime`, `State`, and `Volume`
   through the browser's Now playing controls.
+- `IPlaybackTarget` is the application playback-destination boundary. It
+  accepts `AudioTrack` values and exposes only the controls currently required
+  by the UI; `WindowsAudioPlayer` is the local implementation. Keep
+  `PlaybackQueue` independent of this interface so future UPnP/DLNA or Cast
+  targets can consume the same queued tracks.
+- `PlaybackTargetCatalog` requires at least one target, selects the target
+  with ID `local` by default when present, and exposes the selected target for
+  playback commands. Target selection belongs in composition/UI state, not in
+  `PlaybackQueue`; future renderer discovery should create
+  `PlaybackTargetInfo` values and add them to the catalog.
+- `ISsdpDiscoveryTransport` keeps multicast SSDP and HTTP device-description
+  access injectable. `SsdpMediaRendererDiscovery` only registers valid
+  MediaRenderer descriptions, deduplicates by UDN, and removes renderer IDs
+  that are absent on a successful refresh. The composition root performs an
+  initial refresh and continues refreshing periodically. Discovery failures
+  are ignored so local playback remains available; removing a selected
+  renderer falls back to the catalog's local target without changing
+  `PlaybackQueue`.
+- `UnavailablePlaybackTarget` is a generic placeholder for discovered
+  renderers until remote control is implemented. Do not add AVTransport,
+  RenderingControl, Chromecast, or vendor-specific behavior to it.
+- Discovery diagnostics are written at runtime to `discovery.log` in the
+  application's current working directory; preserve stage-specific logging when
+  changing the SSDP or MediaRenderer discovery path.
+- Chromecast discovery is separate from SSDP/UPnP discovery and uses
+  `IChromecastDiscoveryTransport` over `_googlecast._tcp.local`. Keep DIAL,
+  Sony ScalarWebAPI, and IRCC endpoints out of Cast registration. The current
+  Cast target is discovery-only; do not add Cast V2 control or vendor-specific
+  Sony playback behavior without an explicit scope change.
+- Cast V2 connection/session code belongs under `Cast/` and must remain behind
+  injectable transport boundaries. MusicBrowser may invoke the generic target
+  diagnostics interface, but must not know Cast namespaces, protobuf framing,
+  request IDs, receiver IDs, session IDs, transport IDs, or Cast JSON.
+- Cast framing rejects zero-length and frames larger than 4 MiB. Cast TLS
+  certificate exceptions are isolated to private or `.local` mDNS-discovered
+  endpoints; never change global certificate validation.
 - `MusicBrowser` uses a raw-console vi-style menu rather than
   `SelectionPrompt`: `j`/`k` and arrows navigate, Enter selects, Backspace goes
   back, `h` opens help, and `q`/Esc quits. Playback shortcuts are handled while

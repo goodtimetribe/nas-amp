@@ -1,3 +1,5 @@
+using NasAmp.Media;
+
 namespace NasAmp.Playback;
 
 public enum AudioPlaybackState
@@ -7,14 +9,14 @@ public enum AudioPlaybackState
     Paused
 }
 
-public interface IAudioPlayer : IDisposable
+public interface IPlaybackTarget : IDisposable
 {
     Task Completion { get; }
     AudioPlaybackState State { get; }
     TimeSpan CurrentTime { get; }
     TimeSpan? TotalTime { get; }
     float Volume { get; set; }
-    Task PlayAsync(Uri resourceUrl);
+    Task PlayAsync(AudioTrack track);
     void Pause();
     void Resume();
     void Seek(TimeSpan position);

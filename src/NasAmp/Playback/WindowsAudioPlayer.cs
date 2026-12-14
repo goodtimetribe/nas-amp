@@ -1,10 +1,11 @@
 using System.Runtime.Versioning;
+using NasAmp.Media;
 using NAudio.Wave;
 
 namespace NasAmp.Playback;
 
 [SupportedOSPlatform("windows")]
-public sealed class WindowsAudioPlayer : IAudioPlayer
+public sealed class WindowsAudioPlayer : IPlaybackTarget
 {
     private MediaFoundationReader? reader;
     private WaveOutEvent? output;
@@ -38,14 +39,14 @@ public sealed class WindowsAudioPlayer : IAudioPlayer
         }
     }
 
-    public async Task PlayAsync(Uri resourceUrl)
+    public async Task PlayAsync(AudioTrack track)
     {
         Stop();
         await Task.Run(() =>
         {
             try
             {
-                reader = new MediaFoundationReader(resourceUrl.AbsoluteUri);
+                reader = new MediaFoundationReader(track.ResourceUrl.AbsoluteUri);
                 output = new WaveOutEvent();
                 var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 output.PlaybackStopped += (_, args) =>
