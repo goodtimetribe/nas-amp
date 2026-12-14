@@ -532,6 +532,11 @@ public sealed class MusicBrowser(
                         playbackQueue.Add(track);
                         AnsiConsole.MarkupLine("[green]Added track to the queue.[/]");
                     }
+                    else if (action == TrackAction.InsertNext)
+                    {
+                        playbackQueue.InsertNext(track);
+                        AnsiConsole.MarkupLine("[green]Inserted track next.[/]");
+                    }
                     else if (action == TrackAction.Quit)
                     {
                         return;
@@ -591,6 +596,8 @@ public sealed class MusicBrowser(
             await StartPlaybackAsync(matches, matches.FindIndex(track => track == selectedTrack));
         else if (action == TrackAction.Add)
             playbackQueue.Add(selectedTrack);
+        else if (action == TrackAction.InsertNext)
+            playbackQueue.InsertNext(selectedTrack);
         else if (action == TrackAction.Quit)
             return true;
         return false;
@@ -602,6 +609,7 @@ public sealed class MusicBrowser(
         {
             "Play now",
             "Add to queue",
+            "Insert next",
             "Back"
         };
         var selected = await PromptMenuAsync(FormatTrack(track), choices, value => value);
@@ -609,6 +617,7 @@ public sealed class MusicBrowser(
         {
             0 => TrackAction.Play,
             1 => TrackAction.Add,
+            2 => TrackAction.InsertNext,
             QuitMenuResult => TrackAction.Quit,
             _ => TrackAction.Back
         };
@@ -766,13 +775,13 @@ public sealed class MusicBrowser(
         switch (selected)
         {
             case 0:
-                playbackQueue.RemoveAt(index);
+                playbackQueue.Remove(track);
                 break;
             case 1 when index > 0:
-                playbackQueue.Move(index, index - 1);
+                playbackQueue.Move(track, -1);
                 break;
             case 2 when index < playbackQueue.Upcoming.Count - 1:
-                playbackQueue.Move(index, index + 1);
+                playbackQueue.Move(track, 1);
                 break;
         }
 
@@ -1343,6 +1352,7 @@ public sealed class MusicBrowser(
         Back,
         Play,
         Add,
+        InsertNext,
         Quit
     }
 
