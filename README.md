@@ -1,10 +1,10 @@
 # NasAmp
 
 NasAmp is an open-source, cross-platform console music browser and player for
-UPnP/DLNA MediaServers. It discovers servers on the local network, browses
-their ContentDirectory, and plays selected audio locally or on a discovered
-Chromecast target. The console UI remains the application's primary
-interface; no desktop GUI or web service is required.
+standard UPnP/DLNA MediaServers. It discovers compatible servers on the local
+network, browses their ContentDirectory, and plays selected audio locally or
+on a discovered Chromecast target. The console UI remains the application's
+primary interface; no desktop GUI or web service is required.
 
 Windows local playback uses Windows Media Foundation through NAudio. Linux and
 macOS local playback uses `ffplay` (from FFmpeg) as the audio process, while
@@ -88,10 +88,11 @@ yet; selecting one is only preparation for a future renderer target. Discovery
 diagnostics are written to `discovery.log` in the application's current
 working directory.
 Chromecast-capable devices are discovered separately through mDNS/DNS-SD using
-`_googlecast._tcp.local`; DIAL and Sony-specific SSDP endpoints do not create
-Cast targets. Cast targets are registered with stable metadata. Cast V2 TLS
-framing, protobuf messages, receiver status, heartbeat, and Default Media
-Receiver session setup are implemented behind injectable transport boundaries.
+`_googlecast._tcp.local`. Only standard Cast advertisements create Cast
+targets; other discovery service types do not.
+Cast targets are registered with stable metadata. Cast V2 TLS framing, protobuf
+messages, receiver status, heartbeat, and Default Media Receiver session setup
+are implemented behind injectable transport boundaries.
 When a Cast target is selected, NasAmp registers an opaque HTTP media resource
 on a LAN-local listener and sends a single-track media `LOAD` to the receiver.
 The receiver must be able to reach the advertised LAN address; firewall or
@@ -179,11 +180,3 @@ MIT-licensed Haukcode.Mdns package handles Cast discovery. UPnP rendering,
 Cast transport/session logic, queue state, settings, and the console UI are
 isolated so platform or transport additions do not require rewriting the
 browser.
-
-## Synology reference
-
-The generic UPnP implementation has not yet been adjusted against the
-existing PowerShell script or a particular NAS. When sharing that script,
-include its discovery, device-description, Browse/SOAP, DIDL-Lite, and resource
-URL handling, plus any relevant sample responses or errors. Remove credentials,
-tokens, public addresses, and other private information first.
