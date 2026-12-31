@@ -41,10 +41,13 @@ Release notes are extracted from the matching `CHANGELOG.md` section.
 
 ## Release publication and recovery
 
-GitHub Releases is created automatically only by a pushed `v*` tag. The
-workflow has read access while building and write access only in the final
-release job. It does not run for branches or ordinary pull requests.
+GitHub Releases is created automatically by a pushed `v*` tag. Maintainers can
+also start the same workflow manually for an existing immutable tag, which is
+used to retry publication after a release-infrastructure failure. The workflow
+has read access while building and write access only in the final release job.
+It does not run from branches or ordinary pull requests.
 
-If a tagged run fails, fix the underlying issue on `main` without moving the
-old tag. Delete the incomplete GitHub Release or artifacts if appropriate, then
-create a new patch version and tag. Do not force-push an existing release tag.
+If publication fails before a GitHub Release is created, merge the smallest
+workflow fix and manually run `Release` with the same existing tag. If the
+application artifacts themselves are defective, fix `main` and create a new
+patch version instead. Do not force-push or move an existing release tag.
