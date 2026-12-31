@@ -1,42 +1,72 @@
 # NasAmp
 
-NasAmp is an open-source Windows console music browser and player for
-UPnP/DLNA MediaServers, including Synology MediaServer. It discovers servers
-on the local network, browses their ContentDirectory, and plays selected audio
-either through the local Windows audio system or on a discovered Chromecast
-target. It does not launch an external player.
+NasAmp is an open-source, cross-platform console music browser and player for
+UPnP/DLNA MediaServers. It discovers servers on the local network, browses
+their ContentDirectory, and plays selected audio locally or on a discovered
+Chromecast target. The console UI remains the application's primary
+interface; no desktop GUI or web service is required.
 
-For local playback, NasAmp reads the server resource through Windows Media
-Foundation and sends it to the selected Windows audio device. For Chromecast
-playback, NasAmp serves the selected resource through a temporary LAN-local
-HTTP endpoint and loads it into the receiver's Default Media Receiver. The
-application queue remains authoritative for both destinations.
+Windows local playback uses Windows Media Foundation through NAudio. Linux and
+macOS local playback uses `ffplay` (from FFmpeg) as the audio process, while
+discovery, browsing, queue management, settings, and Chromecast support remain
+implemented in NasAmp. For Chromecast playback, NasAmp serves the selected
+resource through a temporary LAN-local HTTP endpoint and loads it into the
+receiver's Default Media Receiver. The application queue remains authoritative
+for all destinations.
 
 ## Requirements
 
-- Windows with Media Foundation and an audio output device
-- [.NET 10 SDK](https://dotnet.microsoft.com/download) to build and run
+- Windows 10/11, Linux, or macOS
+- [.NET 10 runtime](https://dotnet.microsoft.com/download/dotnet/10.0), or the
+  .NET 10 SDK to build from source
+- An interactive terminal and an available audio output device
+- On Linux or macOS, `ffplay` from FFmpeg available on `PATH`
 - A UPnP MediaServer on the same IPv4 network, with SSDP multicast and HTTP
   traffic allowed by the firewall
 - Optional: a Chromecast-compatible receiver on the same LAN, with Cast
   discovery and receiver TCP/TLS traffic allowed
 
-```powershell
+Install FFmpeg with the package manager appropriate for the Unix platform (for
+example `apt install ffmpeg`, `dnf install ffmpeg`, `pacman -S ffmpeg`, or
+`brew install ffmpeg`). NasAmp reports a concise error when `ffplay` is
+missing instead of silently disabling local playback.
+
+## Build and run
+
+From the repository root:
+
+```text
 dotnet restore NasAmp.sln
 dotnet build NasAmp.sln
 dotnet run --project src/NasAmp
+dotnet test NasAmp.sln
 ```
+
+Framework-dependent archives can be published for the declared targets:
+
+```text
+dotnet publish src/NasAmp/NasAmp.csproj -c Release -r win-x64 --self-contained false
+dotnet publish src/NasAmp/NasAmp.csproj -c Release -r linux-x64 --self-contained false
+dotnet publish src/NasAmp/NasAmp.csproj -c Release -r osx-arm64 --self-contained false
+```
+
+`win-arm64`, `linux-arm64`, and `osx-x64` are also declared runtime targets.
+
+## Console workflow
 
 Use j/k or the arrow keys and Enter to select a server and navigate its
 containers. Select an audio track to start background playback; you can
 continue browsing while it plays. Backspace goes back, h shows help, and q or
 Esc quits. Playback defaults are Space to pause/resume, Left/Right to seek,
 -/= to adjust volume, M to mute, N/P for next/previous, and X to stop.
-Shortcuts are configurable in `%LOCALAPPDATA%\NasAmp\settings.json`.
+Shortcuts are configurable from Settings or by editing the platform-specific
+settings file.
 
-The footer shows the active controls and playback position. Long folders are
-paged to fit the terminal; j/k and the arrow keys continue across page
-boundaries.
+The refreshed console layout has a persistent header, item and target context,
+an inline queue/duration footer, a dedicated now-playing line, and transient
+action feedback. Long folders are paged to fit the terminal; j/k and the arrow
+keys continue across page boundaries. Press h for a compact key table.
+
 Folders containing tracks offer both ordered and shuffled playback.
 Selecting a track offers "Play now", "Add to queue", or "Insert next".
 Folders also offer "Add all tracks to queue". The Queue screen displays the
@@ -46,7 +76,8 @@ item. Queue edits apply immediately to both local and Chromecast playback
 without restarting the current track. The `N`/Next shortcut advances the
 application queue; queue contents are not persisted.
 The root menu's playback-destination entry lists available targets and lets
-you select the active one. Local Windows playback is selected by default.
+you select the active one. The platform-local playback target is selected by
+default.
 Chromecast targets are discovered automatically and can be selected before
 starting playback. Changing targets stops active playback but leaves the
 application queue unchanged.
@@ -87,6 +118,22 @@ queue. `Ensure Default Media Receiver session` is a separate explicit
 operation that reuses or launches `CC1AD845`; it does not send media LOAD.
 Detailed Cast and media-server diagnostics remain in `discovery.log`; the
 interactive console shows only concise playback status.
+
+## Settings and persistence
+
+Settings use .NET's per-user local application-data location:
+
+| Platform | Default directory |
+|---|---|
+| Windows | `%LOCALAPPDATA%\NasAmp` |
+| Linux | `$XDG_DATA_HOME/NasAmp` or `~/.local/share/NasAmp` |
+| macOS | `~/Library/Application Support/NasAmp` |
+
+`settings.json` stores volume, mute, auto-resume, playback shortcuts, and the
+last playable track/position. `selected-server.json` stores the selected
+MediaServer identity and endpoints. Queue contents are intentionally
+session-only.
+
 The available folders depend on the server. The root menu also supports
 library search and settings; auto-resume and keyboard shortcuts can be
 configured there.
@@ -94,25 +141,44 @@ The server picker shows the number of root items discovered for each server.
 When auto-resume is enabled, NasAmp uses the last selected server and resumes
 the last saved track position before opening the browser.
 
-## Current scope
+## Platform and capability notes
 
-Version 0.1 uses SSDP discovery, UPnP ContentDirectory Browse, DIDL-Lite, and
-HTTP audio resources. Browsing is paged. Windows Media Foundation determines
-which streamed formats are playable, so not every server resource or codec
-will work. Search uses the server's UPnP Search action when available and
-falls back to recursive browsing. The application queue is separate from
-media discovery and the local playback target; persistent playlists are not
-supported.
-Discovery is IPv4 only; servers on other subnets may not be found.
+The application uses SSDP discovery, UPnP ContentDirectory Browse, DIDL-Lite,
+and HTTP audio resources. Browsing is paged. Search uses the server's UPnP
+Search action when available and falls back to recursive browsing. Discovery
+is IPv4 only; servers on other subnets may not be found.
 
-The solution contains one console project, with separate `Discovery`, `Upnp`,
-`Media`, `Playback`, and `UI` folders. It uses Spectre.Console for the UI,
-NAudio for local playback, `HttpClient` for HTTP/SOAP, and .NET sockets for
-SSDP. Chromecast discovery uses the MIT-licensed Haukcode.Mdns package for
-mDNS/DNS-SD browsing. Playback destinations are represented by `IPlaybackTarget`; implementations include local Windows playback and the
-single-track Chromecast target. Renderer discovery uses the well-known
-SSDP/UPnP protocols through BCL networking and is isolated from playback
-control. The application queue remains independent of the destination.
+On Windows, Media Foundation determines which streamed formats are playable.
+On Linux/macOS, ffplay determines codec support; the executable is installed
+and managed by the user rather than bundled with NasAmp. The Unix player
+provides pause/resume through POSIX process signals. Seeking or changing
+volume restarts ffplay at the current timestamp, which can cause a brief
+interruption and re-open the HTTP stream. Stream duration is currently shown as
+`live` on Linux/macOS because the player does not probe metadata with
+`ffprobe`; position tracking is maintained from process runtime.
+
+If `ffplay` is unavailable, local playback fails explicitly. Chromecast
+targets and the rest of the browser remain available, so a remote-only
+Chromecast workflow is still possible. UPnP/DLNA renderer destinations are
+discovery-only and do not implement remote AVTransport control yet.
+
+## Architecture
+
+The solution contains one console project with `Discovery`, `Upnp`, `Media`,
+`Cast`, `Playback`, `Settings`, and `UI` boundaries. `IPlaybackTarget` keeps
+the queue independent from local and Chromecast implementations;
+`IAsyncPlaybackTargetControls` and `IAsyncPlaybackTargetVolume` opt into
+remote or external-process control capabilities. `LocalPlaybackTargetFactory`
+is the platform composition seam: it selects Media Foundation on Windows and
+ffplay on Linux/macOS.
+
+Spectre.Console handles terminal rendering, while `MusicBrowser` owns raw
+vi-style input and playback navigation. NAudio implements Windows audio.
+`HttpClient` handles HTTP/SOAP, BCL networking handles SSDP, and the
+MIT-licensed Haukcode.Mdns package handles Cast discovery. UPnP rendering,
+Cast transport/session logic, queue state, settings, and the console UI are
+isolated so platform or transport additions do not require rewriting the
+browser.
 
 ## Synology reference
 
