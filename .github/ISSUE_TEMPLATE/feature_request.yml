@@ -1,0 +1,52 @@
+name: Feature request
+description: Propose a focused NasAmp capability
+title: "[Feature]: "
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Requests should preserve NasAmp's UPnP/DLNA, local playback, Chromecast, queue, and cross-platform console boundaries.
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues and reviewed current documented limitations.
+          required: true
+        - label: This request is related to NasAmp's stated scope rather than a single vendor's private implementation.
+          required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem to solve
+      description: Describe the user need and how current behavior falls short.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Keep the proposal small, observable, and platform-neutral where possible.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Include existing workarounds and why they are insufficient.
+    validations:
+      required: true
+
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope and constraints
+      description: Identify protocol, OS, dependency, security, and maintenance boundaries.
+    validations:
+      required: true

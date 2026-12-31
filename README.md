@@ -1,5 +1,8 @@
 # NasAmp
 
+[![CI](https://github.com/goodtimetribe/nas-amp/actions/workflows/ci.yml/badge.svg)](https://github.com/goodtimetribe/nas-amp/actions/workflows/ci.yml)
+[![Release](https://github.com/goodtimetribe/nas-amp/actions/workflows/release.yml/badge.svg)](https://github.com/goodtimetribe/nas-amp/actions/workflows/release.yml)
+
 NasAmp is an open-source, cross-platform console music browser and player for
 standard UPnP/DLNA MediaServers. It discovers compatible servers on the local
 network, browses their ContentDirectory, and plays selected audio locally or
@@ -30,6 +33,20 @@ Install FFmpeg with the package manager appropriate for the Unix platform (for
 example `apt install ffmpeg`, `dnf install ffmpeg`, `pacman -S ffmpeg`, or
 `brew install ffmpeg`). NasAmp reports a concise error when `ffplay` is
 missing instead of silently disabling local playback.
+
+## Download a release
+
+When a release is available, download a prebuilt archive from the
+[latest GitHub Release](https://github.com/goodtimetribe/nas-amp/releases/latest).
+Releases provide self-contained Windows, Linux, and macOS archives for x64 and
+ARM64, plus a `SHA256SUMS.txt` file. On Windows, extract the archive and run
+`NasAmp.exe`. On Linux or macOS, extract the archive and run `./NasAmp`; install
+`ffplay` from FFmpeg before using local playback.
+
+The first tagged release will publish these assets automatically. Current
+workflow readiness is visible in the
+[Release Actions](https://github.com/goodtimetribe/nas-amp/actions/workflows/release.yml);
+no release is created from an ordinary branch or pull request.
 
 ## Build and run
 
@@ -180,3 +197,12 @@ MIT-licensed Haukcode.Mdns package handles Cast discovery. UPnP rendering,
 Cast transport/session logic, queue state, settings, and the console UI are
 isolated so platform or transport additions do not require rewriting the
 browser.
+
+## Project resources
+
+- [What's New / Changelog](CHANGELOG.md)
+- [Contributing](CONTRIBUTING.md)
+- [Release process](RELEASING.md)
+- [Security policy](SECURITY.md)
+- [Support](SUPPORT.md)
+- [Code of Conduct](CODE_OF_CONDUCT.md)

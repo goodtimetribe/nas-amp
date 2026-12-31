@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/goodtimetribe
+    about: Find a private owner contact and report suspected vulnerabilities without public details.
+  - name: Documentation and support guidance
+    url: https://github.com/goodtimetribe/nas-amp/blob/main/SUPPORT.md
+    about: Review release, networking, and Linux/macOS playback prerequisites.
