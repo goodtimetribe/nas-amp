@@ -4,12 +4,21 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag to publish
+        required: true
+        type: string
 
 permissions:
   contents: read
 
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -41,7 +50,7 @@ jobs:
         shell: bash
         run: |
           gh api -H "Accept: application/vnd.github+json" \
-            "repos/${GITHUB_REPOSITORY}/tarball/${GITHUB_SHA}" > source.tar.gz
+            "repos/${GITHUB_REPOSITORY}/tarball/${RELEASE_TAG}" > source.tar.gz
           tar -xzf source.tar.gz --strip-components=1
           rm source.tar.gz
 
@@ -59,7 +68,7 @@ jobs:
         shell: bash
         run: |
           version="$(dotnet msbuild src/NasAmp/NasAmp.csproj -nologo -getProperty:Version)"
-          test "$GITHUB_REF_NAME" = "v$version"
+          test "$RELEASE_TAG" = "v$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Restore
@@ -124,7 +133,7 @@ jobs:
         shell: bash
         run: |
           gh api -H "Accept: application/vnd.github+json" \
-            "repos/${GITHUB_REPOSITORY}/tarball/${GITHUB_SHA}" > source.tar.gz
+            "repos/${GITHUB_REPOSITORY}/tarball/${RELEASE_TAG}" > source.tar.gz
           tar -xzf source.tar.gz --strip-components=1
           rm source.tar.gz
 
@@ -145,7 +154,7 @@ jobs:
         shell: bash
         run: |
           version="$(dotnet msbuild src/NasAmp/NasAmp.csproj -nologo -getProperty:Version)"
-          test "$GITHUB_REF_NAME" = "v$version"
+          test "$RELEASE_TAG" = "v$version"
           python3 scripts/extract_changelog.py CHANGELOG.md "$version" > release-notes.md
           (cd dist && sha256sum NasAmp-* > SHA256SUMS.txt)
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -159,8 +168,9 @@ jobs:
           if [[ "${{ steps.notes.outputs.version }}" == *-* ]]; then
             prerelease+=(--prerelease)
           fi
-          gh release create "$GITHUB_REF_NAME" dist/* \
+          gh release create "$RELEASE_TAG" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
-            --title "NasAmp $GITHUB_REF_NAME" \
+            --title "NasAmp $RELEASE_TAG" \
             --notes-file release-notes.md \
             "${prerelease[@]}"
