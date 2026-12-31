@@ -7,12 +7,6 @@ using NasAmp.UI;
 using NasAmp.Upnp;
 using Spectre.Console;
 
-if (!OperatingSystem.IsWindows())
-{
-    AnsiConsole.MarkupLine("[red]NasAmp requires Windows for audio playback.[/]");
-    return;
-}
-
 using var httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
 var discoveryLogPath = Path.Combine(Environment.CurrentDirectory, "discovery.log");
 using var discoveryLogger = new DiscoveryFileLogger(discoveryLogPath);
@@ -21,14 +15,9 @@ Action<string> logDiscovery = message =>
 {
     discoveryLogger.Write(message);
 };
-using var localPlayer = new WindowsAudioPlayer();
-var playbackTargets = new PlaybackTargetCatalog(
-[
-    new PlaybackTargetInfo(
-        PlaybackTargetCatalog.LocalTargetId,
-        "Local Windows playback",
-        localPlayer)
-]);
+var localTarget = new LocalPlaybackTargetFactory().Create();
+using var localPlayer = localTarget.Target;
+var playbackTargets = new PlaybackTargetCatalog([localTarget]);
 var rendererDiscovery = new SsdpMediaRendererDiscovery(
     new UdpSsdpDiscoveryTransport(httpClient, logDiscovery),
     playbackTargets,

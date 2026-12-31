@@ -24,6 +24,7 @@ public sealed class MusicBrowser(
     private IPlaybackTarget CurrentTarget => playbackTargets.CurrentTarget;
     private PlaybackSession? playbackSession;
     private Task? playbackTask;
+    private string? pendingNotice;
 
     public async Task RunAsync()
     {
@@ -218,25 +219,35 @@ public sealed class MusicBrowser(
         int selected)
     {
         AnsiConsole.Clear();
-        AnsiConsole.MarkupLine($"[bold]{Markup.Escape(title)}[/]");
-        var pageSize = GetMenuPageSize();
-        var pageStart = selected / pageSize * pageSize;
-        var pageEnd = Math.Min(pageStart + pageSize, choices.Count);
+        AnsiConsole.Write(new Rule(
+            $"[bold aqua]NasAmp[/] [grey]/[/] [bold]{Markup.Escape(title)}[/]")
+            .LeftJustified()
+            .RuleStyle("grey"));
+        AnsiConsole.MarkupLine(
+            $"[grey]{choices.Count} item{(choices.Count == 1 ? string.Empty : "s")}  |  " +
+            $"Target: {Markup.Escape(playbackTargets.Current.DisplayName)}[/]");
+        var page = MenuPage.Create(choices.Count, selected, GetMenuPageSize());
 
-        for (var index = pageStart; index < pageEnd; index++)
+        for (var index = page.Start; index < page.End; index++)
         {
             var label = Markup.Escape(formatter(choices[index]));
             if (index == selected)
-                AnsiConsole.MarkupLine($"[aqua]> {label}[/]");
+                AnsiConsole.MarkupLine($"[bold aqua]> {label}[/]");
             else
-                AnsiConsole.MarkupLine($"  {label}");
+                AnsiConsole.MarkupLine($"[grey]  {label}[/]");
         }
 
+        var notice = pendingNotice;
+        pendingNotice = null;
+        AnsiConsole.MarkupLine(notice is null
+            ? "[grey] [/]"
+            : $"[green]  {Markup.Escape(notice)}[/]");
         var trackRow = Console.CursorTop;
         var trackLine = GetPlaybackTrackLine();
-        AnsiConsole.MarkupLine($"[grey]{Markup.Escape(trackLine)}[/]");
+        AnsiConsole.MarkupLine($"[aqua]{Markup.Escape(trackLine)}[/]");
         var footerRow = Console.CursorTop;
-        AnsiConsole.MarkupLine($"[grey]{Markup.Escape(GetPlaybackFooterLine(pageStart / pageSize + 1, (choices.Count + pageSize - 1) / pageSize))}[/]");
+        AnsiConsole.MarkupLine(
+            $"[grey]{Markup.Escape(GetPlaybackFooterLine(page.Number, page.Count))}[/]");
         return new MenuLayout(trackRow, footerRow, trackLine);
     }
 
@@ -269,14 +280,14 @@ public sealed class MusicBrowser(
         playbackSession is not null && playbackTask?.IsCompleted == false;
 
     private static int GetMenuPageSize() =>
-        Math.Max(1, Math.Min(15, Console.WindowHeight - 8));
+        MenuPage.RecommendSize(Console.WindowHeight);
 
     private string GetPlaybackTrackLine()
     {
         if (!IsPlaybackActive() || playbackQueue.Current is null)
             return string.Empty;
 
-        return $"Playing: {FormatTrack(playbackQueue.Current)}";
+        return $"NOW PLAYING  {FormatTrack(playbackQueue.Current)}";
     }
 
     private string GetPlaybackFooterLine(int? page = null, int? pageCount = null)
@@ -290,7 +301,11 @@ public sealed class MusicBrowser(
         var paging = page is { } current && pageCount is > 1
             ? $"   Page {current}/{pageCount}"
             : string.Empty;
-        return $"Target: {playbackTargets.Current.DisplayName}   {playback}{paging}   j/k or arrows: move   Enter: select   Backspace: back   h: help   q/Esc: quit";
+        var queue = playbackQueue.Upcoming.Count > 0
+            ? $"   Queue: {playbackQueue.Upcoming.Count}"
+            : string.Empty;
+        return $"{playback}   Target: {playbackTargets.Current.DisplayName}{queue}{paging}   " +
+            "j/k: move   Enter: select   h: help   q: quit";
     }
 
     private sealed class MenuLayout(int trackRow, int footerRow, string trackLine)
@@ -303,22 +318,31 @@ public sealed class MusicBrowser(
     private void ShowHelp()
     {
         AnsiConsole.Clear();
-        AnsiConsole.MarkupLine("[bold]NasAmp help[/]");
-        AnsiConsole.MarkupLine("[grey]j/k or Up/Down[/]  Move through a menu");
-        AnsiConsole.MarkupLine("[grey]Enter[/]            Select the highlighted item");
-        AnsiConsole.MarkupLine("[grey]Backspace[/]        Go back");
-        AnsiConsole.MarkupLine("[grey]h[/]                Show this help");
-        AnsiConsole.MarkupLine("[grey]q or Esc[/]         Quit the application");
-        AnsiConsole.MarkupLine($"[grey]{FormatKey(settings.Shortcuts.PauseResume)}[/]            Pause or resume playback");
-        AnsiConsole.MarkupLine($"[grey]{FormatKey(settings.Shortcuts.Previous)}[/]                Previous track");
-        AnsiConsole.MarkupLine($"[grey]{FormatKey(settings.Shortcuts.Next)}[/]                Next track");
-        AnsiConsole.MarkupLine($"[grey]{FormatKey(settings.Shortcuts.Stop)}[/]                Stop playback");
-        AnsiConsole.MarkupLine($"[grey]{FormatKey(settings.Shortcuts.SeekBackward)}/{FormatKey(settings.Shortcuts.SeekForward)}[/]  Seek backward/forward 10 seconds");
-        AnsiConsole.MarkupLine($"[grey]{FormatKey(settings.Shortcuts.VolumeDown)}/{FormatKey(settings.Shortcuts.VolumeUp)}[/]          Lower/raise volume");
-        AnsiConsole.MarkupLine($"[grey]{FormatKey(settings.Shortcuts.Mute)}[/]                Mute or unmute");
-        AnsiConsole.MarkupLine("[grey]Select a track[/]      Play now or add it to the queue");
-        AnsiConsole.MarkupLine("[grey]Queue[/]               View, remove, move, clear, or start queued tracks");
-        AnsiConsole.MarkupLine("[grey]Playback target[/]    Select a destination or run Cast connection/session diagnostics");
+        AnsiConsole.Write(new Rule("[bold aqua]NasAmp controls[/]")
+            .LeftJustified()
+            .RuleStyle("grey"));
+        var table = new Table()
+            .Border(TableBorder.Rounded)
+            .AddColumn(new TableColumn("[aqua]Key[/]").NoWrap())
+            .AddColumn("[aqua]Action[/]");
+        table.AddRow("j/k or arrows", "Move through a menu");
+        table.AddRow("Enter / Backspace", "Select / go back");
+        table.AddRow("h / q or Esc", "Help / quit");
+        table.AddRow(FormatKey(settings.Shortcuts.PauseResume), "Pause or resume");
+        table.AddRow(
+            $"{FormatKey(settings.Shortcuts.Previous)} / {FormatKey(settings.Shortcuts.Next)}",
+            "Previous / next track");
+        table.AddRow(
+            $"{FormatKey(settings.Shortcuts.SeekBackward)} / {FormatKey(settings.Shortcuts.SeekForward)}",
+            "Seek backward / forward");
+        table.AddRow(
+            $"{FormatKey(settings.Shortcuts.VolumeDown)} / {FormatKey(settings.Shortcuts.VolumeUp)}",
+            "Lower / raise volume");
+        table.AddRow(FormatKey(settings.Shortcuts.Mute), "Mute or unmute");
+        table.AddRow(FormatKey(settings.Shortcuts.Stop), "Stop playback");
+        AnsiConsole.Write(table);
+        AnsiConsole.MarkupLine(
+            "[grey]Queue, search, destination, and auto-resume settings are available from the root menu.[/]");
         AnsiConsole.MarkupLine("[grey]Press any key to return.[/]");
         Console.ReadKey(intercept: true);
     }
@@ -499,7 +523,7 @@ public sealed class MusicBrowser(
                     break;
                 case ChoiceAction.AddAllToQueue:
                     playbackQueue.AddRange(audioTracks);
-                    AnsiConsole.MarkupLine($"[green]Added {audioTracks.Count} track(s) to the queue.[/]");
+                    pendingNotice = $"Added {audioTracks.Count} track(s) to the queue.";
                     break;
                 case ChoiceAction.Queue:
                     if (await ShowQueueAsync())
@@ -530,12 +554,12 @@ public sealed class MusicBrowser(
                     else if (action == TrackAction.Add)
                     {
                         playbackQueue.Add(track);
-                        AnsiConsole.MarkupLine("[green]Added track to the queue.[/]");
+                        pendingNotice = "Added track to the queue.";
                     }
                     else if (action == TrackAction.InsertNext)
                     {
                         playbackQueue.InsertNext(track);
-                        AnsiConsole.MarkupLine("[green]Inserted track next.[/]");
+                        pendingNotice = "Inserted track next.";
                     }
                     else if (action == TrackAction.Quit)
                     {
@@ -649,7 +673,7 @@ public sealed class MusicBrowser(
             else if (choice.Action == QueueAction.Clear)
             {
                 playbackQueue.Clear();
-                AnsiConsole.MarkupLine("[green]Queue cleared.[/]");
+                pendingNotice = "Queue cleared.";
             }
             else if (choice.Action == QueueAction.Back)
             {
@@ -902,7 +926,7 @@ public sealed class MusicBrowser(
 
         settings.AutoResume = !settings.AutoResume;
         await settingsStore.SaveAsync(settings);
-        AnsiConsole.MarkupLine($"Auto-resume playback is now {(settings.AutoResume ? "[green]on[/]" : "[yellow]off[/]")}.");
+        pendingNotice = $"Auto-resume playback is now {(settings.AutoResume ? "on" : "off")}.";
         return false;
     }
 
