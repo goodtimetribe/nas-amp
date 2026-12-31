@@ -6,7 +6,6 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RuntimeIdentifiers>win-x64;win-arm64;linux-x64;linux-arm64;osx-x64;osx-arm64</RuntimeIdentifiers>
-    <Version>0.2.0</Version>
     <Product>NasAmp</Product>
     <Authors>goodtimetribe</Authors>
     <Description>Cross-platform UPnP/DLNA console music browser and player.</Description>

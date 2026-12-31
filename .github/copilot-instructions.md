@@ -2,14 +2,16 @@
 
 ## Project overview
 
-NasAmp is a Windows-only .NET 10 console application that discovers UPnP/DLNA
-MediaServers on the local IPv4 network, browses their ContentDirectory, and
-plays HTTP audio resources directly through Windows Media Foundation. The
-solution contains one executable project at `src/NasAmp/NasAmp.csproj`.
+NasAmp is a cross-platform .NET 10 console application that discovers
+UPnP/DLNA MediaServers on the local IPv4 network, browses their
+ContentDirectory, and plays HTTP audio resources locally or through
+Chromecast. The solution contains one executable project at
+`src/NasAmp/NasAmp.csproj`.
 
 The runtime flow is:
 
-1. `Program.cs` enforces Windows and wires the application services.
+1. `Program.cs` selects the platform-local playback target and wires the
+   application services.
 2. `Discovery/SsdpMediaServerDiscovery.cs` sends an SSDP `M-SEARCH`, collects
    device-description URLs, and parses them into `MediaServer` records.
 3. `Discovery/SsdpMediaRendererDiscovery.cs` performs a best-effort SSDP scan
@@ -25,7 +27,8 @@ The runtime flow is:
     destinations and the current selection. `UI/MusicBrowser.cs` owns the
     interactive navigation and delegates playback through the selected target;
     `Playback/WindowsAudioPlayer.cs` is the local NAudio/Media Foundation
-    implementation.
+    implementation, while `Playback/FfplayAudioPlayer.cs` is the Linux/macOS
+    external-process implementation.
 
 The main abstractions (`IMediaServerDiscovery`, `IContentDirectoryClient`, and
 `IPlaybackTarget`) keep discovery, UPnP browsing, and playback replaceable for
@@ -40,12 +43,19 @@ Run commands from the repository root in PowerShell:
 dotnet restore NasAmp.sln
 dotnet build NasAmp.sln
 dotnet run --project src/NasAmp
-dotnet publish src/NasAmp/NasAmp.csproj -c Release -r win-x64 --self-contained false -p:EnableSourceLink=false
+dotnet publish src/NasAmp/NasAmp.csproj -c Release -r win-x64 --self-contained true
+dotnet publish src/NasAmp/NasAmp.csproj -c Release -r linux-x64 --self-contained true
+dotnet publish src/NasAmp/NasAmp.csproj -c Release -r osx-arm64 --self-contained true
 ```
 
-The application requires Windows, an interactive console, an audio output
-device, and a UPnP/DLNA MediaServer reachable over IPv4. The queue unit tests are in `tests/NasAmp.Tests`. There is no configured lint
-command. Run one test with the standard .NET filter form, for example:
+The application requires Windows, Linux, or macOS, an interactive console, an
+audio output device, and a UPnP/DLNA MediaServer reachable over IPv4. Linux
+and macOS local playback also require `ffplay` from FFmpeg on `PATH`.
+`Directory.Build.props` is the single version source. Update `CHANGELOG.md` for
+user-visible changes and follow `RELEASING.md` for tagged releases. The queue
+unit tests are in `tests/NasAmp.Tests`; release-note extractor tests are in
+`tests/release_notes`. There is no configured lint command. Run one test with the
+standard .NET filter form, for example:
 
 ```powershell
 dotnet test NasAmp.sln --filter "FullyQualifiedName~Namespace.TypeName.TestName"
@@ -120,9 +130,10 @@ dotnet test NasAmp.sln --filter "FullyQualifiedName~Namespace.TypeName.TestName"
   menus are active; Up/Down remain reserved for menu navigation, so volume
   defaults to `-`/`=`.
 - Default playback keys are Space pause/resume, Left/Right seek, `-`/`=`
-  volume, M mute, N/P next/previous, and X stop. The settings file is
-  `%LOCALAPPDATA%\NasAmp\settings.json`; preserve JSON enum names and reserve
-  j/k, arrows, Enter, Backspace, h, q, and Esc for menu behavior.
+  volume, M mute, N/P next/previous, and X stop. Settings are stored under
+  .NET's per-user local application-data location on each supported platform;
+  preserve JSON enum names and reserve j/k, arrows, Enter, Backspace, h, q,
+  and Esc for menu behavior.
 - Menus page their choices according to the terminal height. Keep the playing
   track on the line above the footer and keep time, position, and volume at the
   start of the dynamic footer; update those rows in place rather than clearing

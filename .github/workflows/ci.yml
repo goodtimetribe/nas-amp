@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Build and test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+          - macos-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: "10.0.x"
+          cache: true
+          cache-dependency-path: |
+            src/NasAmp/NasAmp.csproj
+            tests/NasAmp.Tests/NasAmp.Tests.csproj
+
+      - name: Restore
+        run: dotnet restore NasAmp.sln
+
+      - name: Build
+        run: dotnet build NasAmp.sln --configuration Release --no-restore
+
+      - name: Test .NET
+        run: dotnet test NasAmp.sln --configuration Release --no-build --no-restore --verbosity normal
+
+      - name: Test release-note extraction
+        run: python -m unittest discover -s tests/release_notes -p "test_*.py"
+
+      - name: Validate workflow YAML
+        if: runner.os == 'Linux'
+        run: ruby -e 'require "yaml"; Dir[".github/workflows/*.{yml,yaml}"].each { |file| YAML.load_file(file) }'

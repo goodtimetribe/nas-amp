@@ -1,0 +1,78 @@
+name: Bug report
+description: Report a reproducible NasAmp defect
+title: "[Bug]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not include credentials, tokens, public addresses, private media details, or unredacted network captures.
+        Security vulnerabilities must follow the private-contact process in SECURITY.md.
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues and am using the latest applicable release or main commit.
+          required: true
+        - label: I can reproduce this behavior and removed sensitive environment data from the report.
+          required: true
+
+  - type: dropdown
+    id: operating-system
+    attributes:
+      label: Operating system
+      options:
+        - Windows x64
+        - Windows ARM64
+        - Linux x64
+        - Linux ARM64
+        - macOS x64
+        - macOS ARM64
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: NasAmp version or commit
+      placeholder: "v0.2.0 or a 40/64-character commit SHA"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the defect and the expected behavior.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction
+      description: Provide the smallest reliable set of steps.
+      placeholder: "1. ...\n2. ...\n3. ..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Sanitized logs or screenshots
+      description: Include only evidence needed to understand the failure.
+      render: text
+    validations:
+      required: false
+
+  - type: textarea
+    id: boundaries
+    attributes:
+      label: Environment details and limitations
+      description: Include playback target and codec details without private server names, addresses, or library content.
+    validations:
+      required: false

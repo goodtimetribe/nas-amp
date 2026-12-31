@@ -1,0 +1,152 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    name: Package ${{ matrix.rid }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: win-x64
+            archive: zip
+          - rid: win-arm64
+            archive: zip
+          - rid: linux-x64
+            archive: tar.gz
+          - rid: linux-arm64
+            archive: tar.gz
+          - rid: osx-x64
+            archive: tar.gz
+          - rid: osx-arm64
+            archive: tar.gz
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: "10.0.x"
+          cache: true
+          cache-dependency-path: |
+            src/NasAmp/NasAmp.csproj
+            tests/NasAmp.Tests/NasAmp.Tests.csproj
+
+      - name: Validate tag and version
+        id: version
+        shell: bash
+        run: |
+          version="$(dotnet msbuild src/NasAmp/NasAmp.csproj -nologo -getProperty:Version)"
+          test "$GITHUB_REF_NAME" = "v$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Restore
+        run: dotnet restore NasAmp.sln
+
+      - name: Publish self-contained build
+        shell: bash
+        run: |
+          dotnet publish src/NasAmp/NasAmp.csproj \
+            --configuration Release \
+            --runtime "${{ matrix.rid }}" \
+            --self-contained true \
+            --no-restore \
+            -p:Version="${{ steps.version.outputs.version }}" \
+            --output "staging/${{ matrix.rid }}"
+
+      - name: Verify and package
+        id: package
+        shell: bash
+        run: |
+          version="${{ steps.version.outputs.version }}"
+          rid="${{ matrix.rid }}"
+          publish_dir="staging/$rid"
+
+          if [[ "$rid" == win-* ]]; then
+            test -f "$publish_dir/NasAmp.exe"
+          else
+            test -x "$publish_dir/NasAmp"
+          fi
+
+          cp README.md LICENSE CHANGELOG.md "$publish_dir/"
+          mkdir -p dist
+          if [[ "${{ matrix.archive }}" == "zip" ]]; then
+            archive="NasAmp-$version-$rid.zip"
+            (cd "$publish_dir" && zip -qr "$GITHUB_WORKSPACE/dist/$archive" .)
+          else
+            archive="NasAmp-$version-$rid.tar.gz"
+            tar -C "$publish_dir" -czf "dist/$archive" .
+          fi
+          echo "archive=$archive" >> "$GITHUB_OUTPUT"
+
+      - name: Upload package artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ steps.package.outputs.archive }}
+          path: dist/${{ steps.package.outputs.archive }}
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish GitHub Release
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Download packaged builds
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: NasAmp-*
+          path: dist
+          merge-multiple: true
+
+      - name: Prepare release notes and checksums
+        id: notes
+        shell: bash
+        run: |
+          version="$(dotnet msbuild src/NasAmp/NasAmp.csproj -nologo -getProperty:Version)"
+          test "$GITHUB_REF_NAME" = "v$version"
+          python3 scripts/extract_changelog.py CHANGELOG.md "$version" > release-notes.md
+          (cd dist && sha256sum NasAmp-* > SHA256SUMS.txt)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          prerelease=()
+          if [[ "${{ steps.notes.outputs.version }}" == *-* ]]; then
+            prerelease+=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --verify-tag \
+            --title "NasAmp $GITHUB_REF_NAME" \
+            --notes-file release-notes.md \
+            "${prerelease[@]}"
